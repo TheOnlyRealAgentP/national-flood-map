@@ -36,12 +36,15 @@ Sections can be named, moved by their ends, turned round, kept, and shared in th
 | Rules and projections | `core/` (Rust, no dependencies), built to `lib/nfm_core.wasm` | stations, flooded widths, estimated levels, pits, thinning, state plane and UTM |
 | Data | `section-data.js` | ground from USGS 3DEP, flood bit masks, FEMA levels from the NFHL, state plane zone |
 | Tool | `section.js` | map, panel, profile |
+| Flow check | `flows.js` | gauges on the same river, marks on the map |
+| How good is it? | `validation.html` | gauges and FEMA levels, by state |
 | Files | `section-export.js` | CSV, SVG, PNG, DXF (plan and profile), HEC-RAS package |
 
 What is shown, surest first: the flooded widths; FEMA's 1% level at FEMA's own cross sections nearby;
-our estimate of the level. This map has no depths, so the estimate comes from the ground at the two
-edges of a flood. It is withheld when the banks differ by more than 2 ft, when much of the wet ground is
-higher, when the flood fills a pit, or when a larger flood would come out lower than a smaller one.
+how the flow compares with a USGS gauge on the same river; our estimate of the level. The estimate is the
+model's stage for the flow (NOAA's HAND tables) on a bed read from the edges of all floods. It is withheld
+when these contradict each other, in lakes, and when the flow is beyond the end of the table. On a line that
+crosses no stream it comes from the two edges of a flood alone, and only when they agree within 2 ft.
 Checks against FEMA and USGS gauges: `validation.html`, with the details in `PLAN.md`.
 
 HEC-RAS 7.0.1 has read the `.RASImport.sdf` file (2026-12-31; every point within 0.01 ft). The CSV table
@@ -52,6 +55,9 @@ cd core && cargo test
 cargo build --release --target wasm32-unknown-unknown
 cp target/wasm32-unknown-unknown/release/nfm_core.wasm ../lib/
 python build/spcs.py cb_2023_us_county_5m.shp     # data/spcs83.json, state plane zones
+python build/stages.py download DIR && python build/stages.py run DIR 2    # dist/stages/, for Hugging Face
+python build/gauges.py DIR                        # data/gauges.json, flow-check.json, validation.json
+python build/levels_check.py CHOSEN SCORED LOG    # data/levels-check.json
 python tests/section_check.py --out DIR           # browser, live services
 python tests/export_check.py DIR                  # the files, read by ezdxf and PROJ
 python tests/ras_check.py DIR/ras3/expected.json test.g01   # after an import into HEC-RAS

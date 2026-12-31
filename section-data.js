@@ -90,6 +90,12 @@ function thinOut(core, st, z, max) {
 
 /* ---------------------------------------------------------------- the model's stages */
 const stageFiles = new Map();
+const NO_STAGE = {
+  1: 'The map has no flow for this reach, so there is no level.',
+  2: 'NOAA’s tables do not have this reach, so there is no level.',
+  3: 'The stream runs through a lake or reservoir here. The method gives no level for lakes.',
+  4: 'The 100-year flow is larger than NOAA’s table for this reach goes. The table is not extended, so there is no level, and the flood on the map may be too small or missing here.',
+};
 /** Height of the water above the model's river bed on a reach, for each flood (m, NaN for none), and why when there is none:
  *  0 has stages, 1 no flow, 2 not in NOAA's table, 3 lake, 4 flow beyond the table. */
 async function stagesOf(reach) {
@@ -257,6 +263,8 @@ async function squareTo(lngLat, feature) {
 }
 
 /* ---------------------------------------------------------------- FEMA */
+// FEMA's length unit is feet nearly everywhere; "Miles" belongs to the stream station, not to the level
+const inMetres = (unit) => /^\s*(m|met(er|re)s?)\s*$/i.test(unit || '');
 const femaCache = new Map();
 /** FEMA's zone, map panel and nearest regulatory levels at the stream (or the middle of the line). */
 async function femaAt(s) {
@@ -278,7 +286,7 @@ async function readFema(s, c) {
   const day = (v) => (v > 0 && v < 4e12 ? new Date(v).toISOString().slice(0, 10) : null);
   const z = zones.features?.[0]?.attributes, pan = panels.features?.[0]?.attributes;
   const out = {
-    zone: z ? { code: z.FLD_ZONE, sub: z.ZONE_SUBTY || '', level: z.STATIC_BFE > -1000 ? z.STATIC_BFE * (/^m/i.test(z.LEN_UNIT || '') ? 1 : 0.3048) : null, datum: z.V_DATUM || '' } : null,
+    zone: z ? { code: z.FLD_ZONE, sub: z.ZONE_SUBTY || '', level: z.STATIC_BFE > -1000 ? z.STATIC_BFE * (inMetres(z.LEN_UNIT) ? 1 : 0.3048) : null, datum: z.V_DATUM || '' } : null,
     panel: pan ? { id: pan.FIRM_PAN, date: day(pan.EFF_DATE) } : null,
     letter: (letters.features || []).map((f) => ({ id: f.attributes.CASE_NO, date: day(f.attributes.EFF_DATE) })).sort((x, y) => String(y.date).localeCompare(String(x.date)))[0] || null,
     link: `https://msc.fema.gov/portal/search?AddressQuery=${encodeURIComponent(`${c[0].toFixed(5)}, ${c[1].toFixed(5)}`)}`, near: [],
@@ -292,7 +300,7 @@ async function readFema(s, c) {
       const p = [ax + u * dx, ay + u * dy], d = Math.hypot(...p); if (!best || d < best.d) best = { d, p };
     }
     const a = f.attributes, name = (a.WTR_NM || '').trim();
-    return { name, letter: (a.XS_LTR || '').trim(), level: a.WSEL_REG * (/^m/i.test(a.LEN_UNIT || '') ? 1 : 0.3048), datum: (a.V_DATUM || '').trim(), d: best.d, p: best.p, line: f.geometry.paths[0] };
+    return { name, letter: (a.XS_LTR || '').trim(), level: a.WSEL_REG * (inMetres(a.LEN_UNIT) ? 1 : 0.3048), datum: (a.V_DATUM || '').trim(), d: best.d, p: best.p, line: f.geometry.paths[0] };
   }).sort((x, y) => x.d - y.d);
   if (!cutsHere.length) return out;
   const same = cutsHere.filter((f) => f.name.toUpperCase() === cutsHere[0].name.toUpperCase());

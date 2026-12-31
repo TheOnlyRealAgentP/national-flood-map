@@ -20,7 +20,7 @@ body.page { overflow: auto; height: auto; }
 .cmp td.plot { width: 240px; padding: 0 8px; }
 .cmp td.plot svg { display: block; width: 240px; height: 26px; stroke: none; }
 .cmp tbody tr:hover { background: var(--surface-2); }
-.cmp .wrap { white-space: normal; }
+.cmp .wrap, .cmp td:first-child { white-space: normal; }
 .usa { margin: 16px 0 24px; }
 .usa svg.map { width: 100%; height: auto; display: block; stroke: none; }
 .usa .st { fill: var(--surface-2); stroke: var(--border); stroke-width: 6; }
@@ -33,3 +33,4 @@ body.page { overflow: auto; height: auto; }
 .key svg { width: 12px; height: 12px; stroke: none; }
 .key svg:not(:first-child) { margin-left: 12px; }
 @media (max-width: 760px) { .page main { font-size: 15px; } }
+.hist { width: 100%; min-width: 620px; height: auto; display: block; stroke: none; }

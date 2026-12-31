@@ -102,7 +102,7 @@ function ourLevels(s) {
   const near = Number.isFinite(s.river) ? s.river : NaN;
   if (near < 3 && COASTAL.has((s.reach?.h || '').slice(0, 2))) notes.push('Close to sea level: tides and storm surge can stand higher. This map has river floods only.');
   if (g && !g.failed) {
-    const none = { 1: 'The map has no flow for this reach, so there is no level.', 2: 'NOAA’s tables do not have this reach, so there is no level.', 3: 'The stream runs through a lake or reservoir here. The method gives no level for lakes.', 4: 'The 100-year flow is larger than NOAA’s table for this reach goes. The table is not extended, so there is no level.' }[g.why]
+    const none = NO_STAGE[g.why]
       || (!Number.isFinite(s.bed) ? 'The flood has too few clear edges on this line to read a level from.' : s.spread > RULES.scatter ? `The edges of the floods contradict each other here: they put the river bed ${d(s.spread)} apart. No level is given.` : null);
     return { from: 'stages', why: none, notes: none ? [none] : notes, rows: floods.map((l) => {
       const t = g.stages[PERIODS.indexOf(l.p)], level = none || l.verdict === V.DRY || !Number.isFinite(t) ? NaN : s.bed + t;
@@ -200,7 +200,8 @@ function againstFema(s) {
 
 /* ---------------------------------------------------------------- texts used on screen and in every file */
 const PIT_NOTE = 'Part of the wet ground is a pit or hollow, lower than the river or far deeper than a 2-year flood. The method behind the map (HAND) marks everything below the stream as flooded, at any flow and even without a connection. Gravel pits and other hollows can be shown flooded for that reason alone.';
-const LEVEL_CHECK = 'In a check on 400 FEMA sections in five watersheds the typical miss was about 3 ft, and 1 in 10 missed by more than 11 ft. Where the map’s flow is wrong, so is the level.';
+const LEVEL_CHECK = 'Tested at 1,131 FEMA sections in 116 watersheds chosen beforehand: the typical miss was 2.1 ft (4.0 ft on larger rivers), and 90% of the levels lay between 7.6 ft below and 5.1 ft above FEMA’s. Where the map’s flow is wrong, so is the level.';
+const EDGE_CHECK = 'Tested at 400 FEMA sections in five watersheds: a level was possible at 43%, the typical miss was 2.7 ft, and 1 in 10 missed by more than 12 ft. Agreeing banks do not prove a level right.';
 function sectionNotes(s) {
   const g = s.source, floods = mappedFloods(s), k = Math.cos(s.a[1] * Math.PI / 180);
   const out = [
@@ -212,7 +213,7 @@ function sectionNotes(s) {
   if (s.reach) out.push(`Flow check: ${flowText(s.reach.id)}`);
   const ours = s.state === 'ready' ? ourLevels(s) : null;
   if (ours?.from === 'stages') out.push(`Our levels are estimates, NAVD88. NOAA’s HAND tables (release 4.9.9.0) give the height of the water above the model’s river bed for the map’s flow. The bed is read from the ground at the edges of all floods on both banks${Number.isFinite(s.bed) ? ` (${s.readings} readings, the middle half within ${num(s.spread)} ${section.unit})` : ''}. ${LEVEL_CHECK}`);
-  else out.push(`Our levels are estimates, NAVD88, read from the ground at the two edges of each flood, and only when these agree within 2 ft. ${LEVEL_CHECK}`);
+  else out.push(`Our levels are estimates, NAVD88, read from the ground at the two edges of each flood, and only when these agree within 2 ft. ${EDGE_CHECK}`);
   if (ours) out.push(...ours.notes);
   if (s.low?.some(Boolean)) out.push(PIT_NOTE);
   out.push('Limits: research product. Not a FEMA regulatory map, not for insurance, permits or design without checking. Bridges, culverts, dams and local studies are not represented, and levees only in part.');

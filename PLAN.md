@@ -209,6 +209,37 @@ one stage per reach and flood, and no rasters.
 
 The levels are as good as the flows. At Fargo USGS gives 38,200 ft3/s for 100 years (121 years of record); the map uses 14,168.
 
-*A national run.* Tables only: about 5 GB to download (2.2 MB in each of 2,109 watersheds, from a random sample of 60), one to two
-hours on a laptop, one small file of stages to host. With the HAND rasters: 280 GB (+-41), more than two days of download at the
-speed seen here, and a terrain model on top. Not started; the owner decides.
+*Scatter limit.* The middle half of the bed readings must lie within 4 ft. Set on these five watersheds: up to there the level stays typically
+within about 1 ft of the recovered one.
+
+### National levels (2026-12-31)
+
+`build/stages.py download` and `run`: 2,109 tables, 4.8 GB, sizes and checksums as listed by the bucket; all watersheds done in 16 minutes with two
+workers, none failed. 2,122,896 of 2,153,409 reaches (98.6%) have a stage. Without: 24,217 flows beyond the end of NOAA's table, 5,729 lakes, 460 no
+flow (all in Utah Lake, 16020201), 107 not in the table. 4,758 single floods are left out because they would come out lower than a smaller flood, most of
+them 500-year flows from another method. Result: `dist/stages/`, 34.5 MB in 2,109 files, about 3 KB packed for each watershed a visitor opens.
+
+*Test.* Three watersheds in each state, at random (seed 20261231), with at least 30 FEMA sections in their box, written down at 14:38 before the national
+run; the five pilot watersheds left out. Up to 10 sections in each, at random. 116 of 143 watersheds had sections that cross a stream of the map; 27 had
+none. The rules were not changed afterwards. One bug was found through the worst cases and fixed: FEMA's length unit "Miles" was read as meters (4 sections).
+
+| Map - FEMA, 100-year level, ft | Sections | With a level | Median | Typical miss | 90% between |
+|---|---|---|---|---|---|
+| All | 1,131 | 780 (69%) | -1.0 | 2.1 | -7.6 and +5.1 |
+| Small streams, order 1-2 | 562 | 423 | -1.1 | 1.7 | -6.5 and +2.9 |
+| Order 3-4 | 342 | 245 | -0.8 | 2.3 | -6.9 and +6.1 |
+| Rivers, order 5 and up | 227 | 112 | -1.1 | 4.0 | -14.3 and +11.0 |
+
+No level: edges contradict each other 252, the map shows no flood 79, too few edges 11, no flood at the stream 7, flow beyond the table 2.
+Rhode Island has no watershed in the test. All sections: `data/levels-check.json`.
+
+### Flows against gauges (2026-12-31)
+
+`build/gauges.py`: 7,418 gauges on the map's streams, 4,230 with USGS peak-flow statistics, 4,107 compared. 100-year flow: median ratio 0.92, 70% within a
+factor of 2, 21% under half, 9% over double. Weakest: North Dakota (80% of 71 under half), New Mexico, Texas. 91,703 reaches (4.3%) can be checked by a
+gauge on the same river; 19,926 of them are under half, 4,842 over double.
+
+### Found in the published data
+
+- Hybrid watersheds: the 500-year flow is below the 100-year flow at 5,212 of 57,823 reaches (102 watersheds).
+- 24,217 reaches whose 100-year flow is beyond NOAA's table: 57% show no flood at all, against 10% of their neighbors.

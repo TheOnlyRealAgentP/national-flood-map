@@ -44,17 +44,23 @@ some neither the drainage area nor the name shows that the gauge stands on our s
 <a href="data/gauges.json" download>gauges.json</a>. On the map, click a stream with a gauge to see both curves.</p>
 
 <h2>Water levels, against FEMA</h2>
-<p>The map publishes where water stands, not how high. We went back to the files the map was made from and
-recovered the level behind it at FEMA’s cross sections, in five watersheds of different kinds. Recovered levels
-give back the published 100-year area almost exactly, so this tests the map itself.</p>
-<div id="t-levels"></div>
-<p>“Read from the edges” is what the cross-section tool can do today: take the ground at both edges of the flood, and
-give a level only when they agree within 2 ft. Its number is usually close to the map’s own level. It is no better than
-the map.</p>
-<p><strong>Agreeing banks do not prove a level right.</strong> At Fargo, North Dakota, the Red River fits both of its
-banks neatly, about 11 ft below FEMA’s level. USGS gives a 100-year flow of 38,200 ft³/s there, from 121 years of record. The
-map uses 14,168 ft³/s, less than the river carried in 2009 (29,500 ft³/s). The tool compares every section with FEMA’s
-levels nearby and says so when they do not fit.</p>
+<p>The map publishes where water stands, not how high. Cross sections on the map add an estimated level. NOAA’s tables give the height
+of the water above the model’s river bed for the map’s flow, and the bed is read from the ground at the edges of the floods.</p>
+<p id="lv-short">Reading the numbers…</p>
+<div id="lv-hist"></div>
+<h3>By what a gauge says about the flow</h3><div id="lv-flow"></div>
+<p>Where the flow is too small the levels tend to be too low, and where it is too large, too high. But a fitting flow does not make a level
+good. Streams with a gauge are mostly larger rivers with deep floods. There the typical miss is 3.2 ft, more than the 1.9 ft on the mostly small
+streams without a gauge. Only 35 of the levels had a flow that does not fit, so this comparison is thin. Fargo, below, shows how far it can go.</p>
+<h3>By size of the stream</h3><div id="lv-order"></div>
+<h3>By state</h3><div id="lv-state"></div>
+<h3>Sections without a level, and why</h3><div id="lv-why"></div>
+<h3>The 20 worst</h3><p>FEMA’s level comes first wherever there is one. These are the sections where ours is furthest from it.</p><div id="lv-worst"></div>
+<h3>Which reaches have a height at all</h3><div id="lv-cover"></div>
+<p class="note">All sections with both levels: <a href="data/levels-check.json" download>levels-check.json</a>.</p>
+<p><strong>An example, Fargo, North Dakota.</strong> The Red River’s flood fits both of its banks neatly, and the level still lies about 13 ft below
+FEMA’s. USGS gives a 100-year flow of 38,200 ft³/s there, from 121 years of record. The map uses 14,170 ft³/s, less than the river
+carried in 2009 (29,500 ft³/s).</p>
 
 <h2>What goes wrong, and where</h2>
 <ul>
@@ -63,6 +69,8 @@ Compare with a gauge or a FEMA study first.</li>
 <li><strong>500-year flows below the 100-year flow.</strong> In 102 watersheds the 500-year flow comes from another method than the
 smaller floods. At 5,212 of their 57,823 reaches (9%) it is smaller than the 100-year flow, which cannot be right. Such a flood gets no
 level.</li>
+<li><strong>Floods that are missing.</strong> On 24,217 reaches (1.1%) the 100-year flow is larger than NOAA’s table for the reach goes. 57% of
+these show no flood at all on the map, against 10% of the other reaches in the same watersheds. Most lie in Arkansas, Louisiana and Mississippi.</li>
 <li><strong>Pits and hollows.</strong> The method (HAND) measures height above the nearest stream and marks everything
 lower than the stream as flooded, in every flood. Gravel pits near Uintah, Utah, show as flooded in the 2-year flood.</li>
 <li><strong>The channel below water.</strong> Lidar and older terrain data show the water surface on the day of the survey, not
@@ -78,9 +86,13 @@ only if something shows that it stands on the same stream: USGS and this map giv
 carries the stream’s name and the areas are within half to double (or USGS gives none). It speaks for the parts of the same river that drain 0.5
 to 1.5 times as much, the range USGS uses to carry gauge statistics along a stream (Wood and others, 2016). Both numbers are estimates. The USGS value has its own
 uncertainty, largest for short records and rare floods, and it includes the effect of dams where the gauge does.</p>
-<p>Levels: 80 of FEMA’s cross sections with a level in NAVD88, picked at random in each watershed, among those that cross a
-stream of the map. Lines were lengthened until they left the flood. Ground: USGS 3DEP. FEMA’s level belongs to FEMA’s flow, so part of
-each difference is a difference in flow, not in hydraulics.</p>
+<p>Levels: three watersheds in each state, drawn at random and written down before any level was computed, and in each up to 10 of
+FEMA’s cross sections with a level in NAVD88, also at random, among those that cross a stream of the map. A watershed was drawn only if FEMA has
+at least 30 such sections in it, so land that FEMA has not studied is not in this test. The rules were set on five other watersheds. FEMA’s
+lines were lengthened until they left the flood. Ground: USGS 3DEP. FEMA’s level belongs to FEMA’s flow, so part of each difference is a
+difference in flow, not in hydraulics.</p>
+<p>The heights themselves were checked in those five watersheds. With NOAA’s terrain files, they give back the published 100-year area
+almost exactly (99.6 to 100% overlap). The bed read from the edges put the level typically 0.6 ft from the one in NOAA’s files.</p>
 
 <h2>Further reading</h2>
 <ul class="refs">

@@ -870,6 +870,7 @@ function selectReach(f) {
   map.setFilter('huc8-sel', ['==', ['get', 'h'], p.h]);
   showReach(p);
   const again = () => { if (state.selectedReach === p) showReach(p); };
+  stagesOf(p).then((g) => { p.stage = g; again(); }).catch(() => {});
   if (!FLOW.byReach) loadFlows().then(again, again);
 }
 
@@ -877,6 +878,7 @@ function showReach(p) {
   state.redraw = () => showReach(p);
   const c = BY_HUC.get(p.h), gauge = p.g ? FLOW.byNumber?.get(String(p.g)) : null, check = flowCheck(p.id);
   const wet = (km2) => (km2 == null ? '–' : isUS() ? fmt(km2 * 247.105, km2 < 0.04 ? 1 : 0) : fmt(km2, 3));
+  const high = p.stage && !p.stage.why ? (t) => { const v = p.stage.stages[PERIODS.indexOf(t)]; return Number.isFinite(v) ? fmt(isUS() ? v / 0.3048 : v, 1) : '–'; } : null;
   const periods = PERIODS.filter((t) => p['q' + t] != null);
   const usgs = (t) => { const v = gauge?.u[PERIODS.indexOf(t)]; return v == null ? null : flowIn(v / CFS); };
   const pts = periods.map((t) => ({ x: t, y: flowIn(p['q' + t]) })), theirs = PERIODS.map((t) => ({ x: t, y: usgs(t) })).filter((q) => q.y != null);
@@ -893,9 +895,10 @@ function showReach(p) {
     <p class="subtitle">${c ? esc(c.m) + ' method' : ''}</p>`
     + kv(rows) + (site ? `<dl class="kv"><dt>USGS gauge</dt><dd>${site}</dd></dl>` : '')
     + `<div class="section-title">Peak flow by return period</div>` + lineChart(pts, flowUnit(), theirs)
-    + table(['Return period', `Map, ${flowUnit()}`, ...(theirs.length ? [`USGS, ${flowUnit()}`] : []), `Flooded, ${isUS() ? 'acres' : 'km²'}`],
-      PERIODS.filter((t) => p['q' + t] != null || usgs(t) != null).map((t) => [`${t}-year`, p['q' + t] == null ? '–' : fmtSig(flowIn(p['q' + t])), ...(theirs.length ? [usgs(t) == null ? '–' : fmtSig(usgs(t))] : []), wet(p['a' + t])]))
-    + `<div class="section-title">Is this flow right?</div><p class="${check && check.fit !== 'ok' ? 'xs-box warn' : 'note'}" data-flow>${esc(flowText(p.id, p.g))} <a href="validation.html">How good is this map?</a></p>`
+    + `<p class="${check && check.fit !== 'ok' ? 'xs-box warn' : 'note'}" data-flow>${esc(flowText(p.id, p.g))} <a href="validation.html">How good is this map?</a></p>`
+    + table(['Return period', `Map, ${flowUnit()}`, ...(theirs.length ? [`USGS, ${flowUnit()}`] : []), ...(high ? [`Above bed, ${isUS() ? 'ft' : 'm'}`] : []), `Flooded, ${isUS() ? 'acres' : 'km²'}`],
+      PERIODS.filter((t) => p['q' + t] != null || usgs(t) != null).map((t) => [`${t}-year`, p['q' + t] == null ? '–' : fmtSig(flowIn(p['q' + t])), ...(theirs.length ? [usgs(t) == null ? '–' : fmtSig(usgs(t))] : []), ...(high ? [high(t)] : []), wet(p['a' + t])]))
+    + (NO_STAGE[p.stage?.why] ? `<p class="note">${NO_STAGE[p.stage.why]}</p>` : high ? '<p class="note">Above bed: height of the water over the model’s river bed, from NOAA’s tables. For a level, make a cross section.</p>' : '')
     + (theirs.length ? `<p class="note">USGS: peak-flow statistics from the StreamStats gage service${gauge.reg ? '; flows here are regulated' : ''}.</p>` : '')
     + `<p class="note">Flooded area is counted inside this reach's own NWM catchment.</p>
       <div class="actions-row"><button class="btn" data-goto-huc>Open watershed</button>
