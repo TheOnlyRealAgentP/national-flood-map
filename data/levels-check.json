@@ -1,0 +1,66 @@
+{
+ "about": "100-year level of this map against FEMA's 1% level at FEMA cross sections, ft (NAVD88). median: map minus FEMA; typical: median size of the difference; p90: 1 in 10 is larger; edge_*: level read from the edges of the flood, where the rules allow one.",
+ "made": "2026-12-31",
+ "rows": [
+  {
+   "name": "Lower Weber, Utah: mountain front, gravel pits",
+   "n": 80,
+   "median": 0.9,
+   "typical": 2.4,
+   "p90": 6.8,
+   "edge_pct": 32,
+   "edge_typical": 1.9,
+   "edge_p90": 6.9
+  },
+  {
+   "name": "Upper French Broad, North Carolina: mountains",
+   "n": 80,
+   "median": -1.3,
+   "typical": 1.9,
+   "p90": 7.0,
+   "edge_pct": 25,
+   "edge_typical": 1.7,
+   "edge_p90": 4.6
+  },
+  {
+   "name": "Middle Neuse, North Carolina: coastal plain",
+   "n": 80,
+   "median": -1.7,
+   "typical": 1.9,
+   "p90": 4.1,
+   "edge_pct": 54,
+   "edge_typical": 1.8,
+   "edge_p90": 3.8
+  },
+  {
+   "name": "Elm Fork Trinity, Texas: Dallas",
+   "n": 80,
+   "median": -0.9,
+   "typical": 2.9,
+   "p90": 7.2,
+   "edge_pct": 55,
+   "edge_typical": 2.5,
+   "edge_p90": 7.7
+  },
+  {
+   "name": "Upper Red River, North Dakota and Minnesota: flat",
+   "n": 80,
+   "median": -10.4,
+   "typical": 10.4,
+   "p90": 21.2,
+   "edge_pct": 49,
+   "edge_typical": 11.8,
+   "edge_p90": 18.3
+  },
+  {
+   "name": "All five",
+   "n": 400,
+   "median": -1.5,
+   "typical": 2.7,
+   "p90": 11.4,
+   "edge_pct": 43,
+   "edge_typical": 2.7,
+   "edge_p90": 12.4
+  }
+ ]
+}

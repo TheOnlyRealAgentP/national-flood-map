@@ -828,36 +828,61 @@ function hucMetadata(c) {
   };
 }
 
+// USGS peak-flow statistics at gauges (data/gauges.json, build/gauges.py), read when first needed
+let gaugesPromise = null;
+async function gaugeOn(p) {
+  if (!p.g) return null;
+  gaugesPromise ??= loadJSON('data/gauges.json').then((d) => new Map(d.rows.map((r) => [r[0], Object.fromEntries(d.cols.map((c, i) => [c, r[i]]))])))
+    .catch((e) => { gaugesPromise = null; throw e; });
+  return (await gaugesPromise).get(String(p.g)) || null;
+}
+
 function selectReach(f) {
   const p = f.properties;
   state.selectedReach = p; state.selectedHuc = p.h;
   map.setFilter('streams-sel', ['==', ['get', 'id'], p.id]);
   map.setFilter('huc8-sel', ['==', ['get', 'h'], p.h]);
-  const c = BY_HUC.get(p.h);
+  showReach(p, undefined);
+  gaugeOn(p).then((g) => { if (g && state.selectedReach === p) showReach(p, g); })
+    .catch(() => { if (state.selectedReach === p) showReach(p, null); });
+}
+
+// gauge: undefined = none known (yet), null = could not be read
+function showReach(p, gauge) {
+  const us = store.get('unit', 'ft') === 'ft', k = us ? 35.3147 : 1, u = us ? 'ft³/s' : 'm³/s', c = BY_HUC.get(p.h);
+  const len = (km) => (us ? `${fmt(km * 0.621371, 2)} mi` : `${fmt(km, 2)} km`), area = (km2) => (us ? `${fmt(km2 * 0.386102, km2 < 26 ? 1 : 0)} mi²` : `${fmt(km2, 0)} km²`);
+  const wet = (km2) => (km2 == null ? '–' : us ? fmt(km2 * 247.105, km2 < 0.04 ? 1 : 0) : fmt(km2, 3));
   const periods = PERIODS.filter((t) => p['q' + t] != null);
-  const pts = periods.map((t) => ({ x: t, y: p['q' + t] }));
-  const gage = p.g ? `<a href="https://waterdata.usgs.gov/monitoring-location/USGS-${encodeURIComponent(p.g)}/" target="_blank" rel="noopener">${esc(p.g)}</a>` : null;
+  const usgs = (t) => { const v = gauge?.u[PERIODS.indexOf(t)]; return v == null ? null : v / 35.3147 * k; };
+  const pts = periods.map((t) => ({ x: t, y: p['q' + t] * k })), theirs = PERIODS.map((t) => ({ x: t, y: usgs(t) })).filter((q) => q.y != null);
+  const site = p.g ? `<a href="https://waterdata.usgs.gov/monitoring-location/USGS-${encodeURIComponent(p.g)}/" target="_blank" rel="noopener">${esc(p.g)}</a>` : null;
   const rows = [
     ['NWM feature ID', String(p.id)],
     ['Watershed', c ? `${c.n} (${p.h})` : p.h],
-    ['Stream order', p.o], ['Length', `${fmt(p.L, 2)} km`],
+    ['Stream order', p.o], ['Length', len(p.L)],
     ['Slope', p.s != null ? `${fmt(p.s * 100, 2)}%` : null],
-    ['Drainage area', p.da != null ? `${fmt(p.da, 0)} km²` : null],
+    ['Drainage area', p.da != null ? area(p.da) : null],
     ['Lake reach', p.lk ? 'yes' : null],
   ];
-  const html = `<div class="kicker">Stream reach</div><h2>${esc(p.n || 'Unnamed reach')}</h2>
+  const both = periods.includes(100) && usgs(100) != null ? p.q100 * k / usgs(100) : null;
+  const verdict = both == null ? '' : both > 0.8 && both < 1.25 ? 'close to the gauge’s' : both < 1 ? `only ${fmt(both * 100)}% of the gauge’s` : `${fmt(both, 1)} times the gauge’s`;
+  openDetails(`<div class="kicker">Stream reach</div><h2>${esc(p.n || 'Unnamed reach')}</h2>
     <p class="subtitle">${c ? esc(c.m) + ' method' : ''}</p>`
-    + kv(rows) + (gage ? `<dl class="kv"><dt>USGS gage</dt><dd>${gage}</dd></dl>` : '')
-    + `<div class="section-title">Peak discharge by return period</div>` + lineChart(pts, 'm³/s')
-    + table(['Return period', 'Discharge m³/s', 'ft³/s', 'Flooded km²'],
-      periods.map((t) => [`${t}-year`, fmtSig(p['q' + t]), fmt(p['q' + t] * 35.3147, 0), p['a' + t] != null ? fmt(p['a' + t], 3) : '–']))
+    + kv(rows) + (site ? `<dl class="kv"><dt>USGS gauge</dt><dd>${site}</dd></dl>` : '')
+    + `<div class="section-title">Peak flow by return period</div>` + lineChart(pts, u, theirs)
+    + (both == null ? '' : `<p class="${both < 0.5 || both > 2 ? 'xs-box warn' : 'note'}">The map’s 100-year flow is ${verdict}${both < 0.5 || both > 2 ? '. The flooded area here is probably ' + (both < 1 ? 'too small' : 'too large') + '.' : '.'}</p>`)
+    + table(['Return period', `Map, ${u}`, ...(theirs.length ? [`USGS, ${u}`] : []), `Flooded, ${us ? 'acres' : 'km²'}`],
+      PERIODS.filter((t) => p['q' + t] != null || usgs(t) != null).map((t) => [`${t}-year`, p['q' + t] == null ? '–' : fmtSig(p['q' + t] * k), ...(theirs.length ? [usgs(t) == null ? '–' : fmtSig(usgs(t))] : []), wet(p['a' + t])]))
+    + (theirs.length ? `<p class="note">USGS: ${esc(gauge.n)}${gauge.yr ? `, ${fmt(gauge.yr)} years of record` : ''}${gauge.reg ? ', regulated' : ''}. Peak-flow statistics from the USGS StreamStats gage service.${gauge.fit === false ? ' <strong>The gauge drains a clearly different area than this reach, so the two may not be the same stream.</strong>' : ''} <a href="validation.html">How good is this map?</a></p>` : '')
+    + (gauge === null ? '<p class="note">The gauge comparison could not be read.</p>' : '')
     + `<p class="note">Flooded area is counted inside this reach's own NWM catchment.</p>
       <div class="actions-row"><button class="btn" data-goto-huc>Open watershed</button>
-      ${p.n ? `<button class="btn" data-hl-name>Highlight “${esc(p.n)}”</button>` : ''}</div>`;
-  openDetails(html);
+      ${p.n ? `<button class="btn" data-hl-name>Highlight “${esc(p.n)}”</button>` : ''}
+      <button class="btn" data-reach-unit>Show in ${us ? 'metric' : 'US units'}</button></div>`);
   bindChartTips($('#details'));
   $('#details [data-goto-huc]').addEventListener('click', () => selectHuc(p.h));
   $('#details [data-hl-name]')?.addEventListener('click', () => highlightName(p.n));
+  $('#details [data-reach-unit]').addEventListener('click', () => { store.set('unit', us ? 'm' : 'ft'); if (window.__nfmSection) window.__nfmSection.section.unit = us ? 'm' : 'ft'; showReach(p, gauge); });
 }
 
 function highlightName(name) {
@@ -886,25 +911,26 @@ function barChart(items, unit) {
   </svg></div>`;
 }
 
-function lineChart(pts, unit) {
+// pts: this map; other: USGS at the same scale, drawn as open squares so the two differ without color
+function lineChart(pts, unit, other = []) {
   if (!pts.length) return '<p class="msg">No discharge values.</p>';
-  const W = 320, H = 160, L = 44, B = 24, T = 10, R = 10;
-  const lx = (t) => Math.log10(t);
-  const x0 = lx(pts[0].x), x1 = lx(pts[pts.length - 1].x) || x0 + 1;
-  const max = niceMax(Math.max(...pts.map((p) => p.y)) || 1);
+  const W = 320, H = 170, L = 50, B = 24, T = 12, R = 12;
+  const lx = (t) => Math.log10(t), all = [...pts, ...other], xs = [...new Set(all.map((p) => p.x))].sort((a, b) => a - b);
+  const x0 = lx(xs[0]), x1 = lx(xs[xs.length - 1]) || x0 + 1;
+  const max = niceMax(Math.max(...all.map((p) => p.y)) || 1);
   const x = (t) => L + (W - L - R) * (x1 === x0 ? 0.5 : (lx(t) - x0) / (x1 - x0));
   const y = (v) => T + (H - T - B) * (1 - v / max);
-  const ticks = [0, max / 2, max];
-  const d = pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.x)},${y(p.y)}`).join(' ');
-  return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Discharge by return period, ${unit}">
+  const ticks = [0, max / 2, max], path = (q) => q.map((p, i) => `${i ? 'L' : 'M'}${x(p.x)},${y(p.y)}`).join(' ');
+  return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Peak flow by return period, ${unit}">
     <g class="grid">${ticks.map((t) => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}"/>`).join('')}</g>
     <g class="axis">${ticks.map((t) => `<text x="${L - 6}" y="${y(t) + 4}" text-anchor="end">${fmtSig(t)}</text>`).join('')}
-      ${pts.map((p) => `<text x="${x(p.x)}" y="${H - 6}" text-anchor="middle">${p.x}</text>`).join('')}
-      <text x="${W - R}" y="${T}" text-anchor="end">${unit}</text></g>
-    <path class="line" d="${d}"/>
+      ${xs.map((t) => `<text x="${x(t)}" y="${H - 6}" text-anchor="middle">${t}</text>`).join('')}</g>
+    <path class="line two" d="${path(other)}"/><path class="line" d="${path(pts)}"/>
+    ${other.map((p) => `<rect class="pt two" x="${x(p.x) - 4}" y="${y(p.y) - 4}" width="8" height="8"/>`).join('')}
     ${pts.map((p) => `<circle class="pt" cx="${x(p.x)}" cy="${y(p.y)}" r="4"/>`).join('')}
-    ${pts.map((p) => `<circle class="hit" cx="${x(p.x)}" cy="${y(p.y)}" r="14" data-tip="${p.x}-year: ${esc(fmtSig(p.y))} ${unit}"/>`).join('')}
-  </svg></div>`;
+    ${other.map((p) => `<circle class="hit" cx="${x(p.x)}" cy="${y(p.y)}" r="9" data-tip="USGS ${p.x}-year: ${esc(fmtSig(p.y))} ${unit}"/>`).join('')}
+    ${pts.map((p) => `<circle class="hit" cx="${x(p.x)}" cy="${y(p.y)}" r="9" data-tip="Map ${p.x}-year: ${esc(fmtSig(p.y))} ${unit}"/>`).join('')}
+  </svg>${other.length ? '<div class="chart-key"><span><i class="dot-key"></i>This map</span><span><i class="sq-key"></i>USGS gauge statistics</span></div>' : ''}</div>`;
 }
 
 function niceMax(v) {

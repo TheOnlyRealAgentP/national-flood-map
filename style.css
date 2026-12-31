@@ -208,6 +208,13 @@ h1, h2, h3 { margin: 0; letter-spacing: -0.01em; }
 .chart .line { stroke: var(--accent); stroke-width: 2; fill: none; }
 .chart .pt { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
 .chart .hit { fill: transparent; cursor: default; }
+.chart .line.two { stroke: var(--highlight); }
+.chart .pt.two { fill: var(--surface); stroke: var(--highlight); }
+.chart-key { display: flex; gap: 16px; font-size: 12px; color: var(--text-2); padding-left: 16%; }
+.chart-key span { display: inline-flex; align-items: center; gap: 6px; }
+.chart-key i { width: 9px; height: 9px; }
+.dot-key { border-radius: 50%; background: var(--accent); }
+.sq-key { border: 2px solid var(--highlight); }
 .tip {
   position: absolute; pointer-events: none; z-index: 5; padding: 6px 8px; border-radius: 6px; font-size: 12px; white-space: nowrap;
   background: var(--text); color: var(--surface); transform: translate(-50%, calc(-100% - 8px));

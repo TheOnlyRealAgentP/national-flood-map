@@ -100,7 +100,8 @@ const dxfText = (layer, x, y, z, size, t, turn = 0) => ['0', 'TEXT', 8, layer, 1
 const dxfLine = (layer, pts, flat) => [0, 'POLYLINE', 8, layer, 66, 1, 70, flat ? 0 : 8, 10, '0.0', 20, '0.0', 30, '0.0', ...pts.flatMap((p) => [0, 'VERTEX', 8, layer, 10, f3(p[0]), 20, f3(p[1]), 30, f3(p[2] || 0), 70, flat ? 0 : 32]), 0, 'SEQEND', 8, layer];
 const boxOf = (pts) => [0, 1, 2].map((i) => f3(Math.min(...pts.map((p) => p[i] || 0)))).concat([0, 1, 2].map((i) => f3(Math.max(...pts.map((p) => p[i] || 0)))));
 const stretchesOf = (s, bit) => { const o = []; let a = -1; for (let i = 0; i <= s.mask.length; i++) { const on = i < s.mask.length && s.mask[i] >> bit & 1 && Number.isFinite(s.z[i]); if (on && a < 0) a = i; if (!on && a >= 0) { if (i - a > 1) o.push([a, i - 1]); a = -1; } } return o; };
-const COLORS = { 2: 5, 5: 5, 10: 5, 25: 4, 50: 4, 100: 4, 500: 4 };
+// color numbers that read on a dark and on a white drawing sheet
+const COLORS = { 2: 150, 5: 150, 10: 140, 25: 140, 50: 130, 100: 130, 500: 120 };
 
 /** Sections as 3D lines at their true place, in feet. */
 async function planDxf(all) {
@@ -120,14 +121,20 @@ async function planDxf(all) {
 /** One section as a drawing: station across, elevation up, both in feet and at the same scale. */
 function profileDxf(s) {
   const pts = s.st.map((v, i) => [v * USFT, s.z[i] * USFT]).filter((p) => Number.isFinite(p[1])), ents = [dxfLine('XS_GROUND', pts, true)], low = Math.min(...pts.map((p) => p[1])), size = Math.max(2, pts.at(-1)[0] / 250), floods = mappedFloods(s);
-  const level = (layer, a, b, h, t) => { ents.push(dxfLine(layer, [[a, h], [b, h]], true), dxfText(layer, b + size, h, 0, size, t)); };
+  const labels = [], level = (layer, a, b, h, t) => { ents.push(dxfLine(layer, [[a, h], [b, h]], true)); labels.push([layer, h, t]); };
   for (const f of (s.fema?.near || []).filter((q) => q.datum === 'NAVD88')) level('LEVEL_FEMA_1PCT', 0, pts.at(-1)[0], f.level * USFT, `FEMA 1% ${f.letter} ${(f.level * USFT).toFixed(1)}${f.where === 'here' ? '' : `, ${(f.d * USFT).toFixed(0)} ft ${f.where || 'away'}`}`);
   for (const l of floods.filter((q) => q.verdict === V.GIVEN)) level('LEVEL_ESTIMATED', s.st[l.first] * USFT, s.st[l.last] * USFT, l.level * USFT, `${l.p}-yr about ${(l.level * USFT).toFixed(1)} EST`);
+  // labels right of the profile, at their height but never on top of each other, each with a line to its level
+  let y = -Infinity;
+  for (const [layer, h, t] of labels.sort((p, q) => p[1] - q[1])) {
+    y = Math.max(h, y + size * 1.7);
+    ents.push(dxfLine(layer, [[pts.at(-1)[0] + size, h], [pts.at(-1)[0] + size * 5, y]], true), dxfText(layer, pts.at(-1)[0] + size * 5.5, y - size / 2, 0, size, t));
+  }
   floods.forEach((l, n) => { const h = low - size * (3 + 2 * n), layer = `FLOODED_${String(l.p).padStart(3, '0')}YR`; ents.push(dxfText(layer, -size * 9, h - size / 2, 0, size, `${l.p}-yr`)); for (const [i, j] of stretchesOf(s, PERIODS.indexOf(l.p))) ents.push(dxfLine(layer, [[s.st[i] * USFT, h], [s.st[j] * USFT, h]], true)); });
   if (s.stream != null) ents.push(dxfLine('STREAM', [[s.stream * USFT, low - size], [s.stream * USFT, low + size * 6]], true));
   const notes = [`${s.name}. ${siteLine()}`, `Station (x) and elevation (y) in US survey feet, NAVD88, same scale. ${facingText(s)}`, ...sectionNotes(s)]; let row = 0;
   for (const t of notes) for (const w of wrap(t, 150)) ents.push(dxfText('NOTES', 0, low - size * (6 + 2 * floods.length + 1.8 * row++), 0, size, w));
-  return dxf([['0', 7], ['XS_GROUND', 7], ['STREAM', 5], ['LEVEL_FEMA_1PCT', 6], ['LEVEL_ESTIMATED', 5], ['NOTES', 8], ...floods.map((l) => [`FLOODED_${String(l.p).padStart(3, '0')}YR`, COLORS[l.p]])], ents, notes, boxOf(pts));
+  return dxf([['0', 7], ['XS_GROUND', 7], ['STREAM', 150], ['LEVEL_FEMA_1PCT', 6], ['LEVEL_ESTIMATED', 130], ['NOTES', 8], ...floods.map((l) => [`FLOODED_${String(l.p).padStart(3, '0')}YR`, COLORS[l.p]])], ents, notes, boxOf(pts));
 }
 
 /* ---------------------------------------------------------------- HEC-RAS */

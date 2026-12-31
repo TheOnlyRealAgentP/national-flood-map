@@ -1,0 +1,23 @@
+/* The page "How good is this map?" */
+body.page { overflow: auto; height: auto; }
+.page main { max-width: 820px; margin: 0 auto; padding: 24px 16px 64px; font-size: 16px; line-height: 1.6; }
+.page h1 { font-size: 30px; margin: 8px 0 12px; }
+.page h2 { font-size: 21px; margin: 36px 0 8px; }
+.page h3 { font-size: 15px; margin: 22px 0 6px; }
+.page .lead { font-size: 18px; }
+.page .refs { font-size: 14px; }
+.page .refs li { margin-bottom: 6px; }
+.key { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13px; color: var(--text-2); }
+.key span:not(:first-child) { margin-left: 12px; }
+.k-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+.k-bar { width: 26px; height: 6px; border-radius: 3px; background: var(--accent); opacity: .35; }
+.k-one { width: 0; height: 14px; border-left: 2px solid var(--text-2); }
+.scroll { overflow-x: auto; }
+.cmp { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.cmp th { text-align: right; font-weight: 500; font-size: 12.5px; color: var(--muted); padding: 4px 8px; vertical-align: bottom; }
+.cmp td { text-align: right; padding: 3px 8px; border-top: 1px solid var(--border); white-space: nowrap; }
+.cmp th:first-child, .cmp td:first-child { text-align: left; padding-left: 0; }
+.cmp td.plot { width: 240px; padding: 0 8px; }
+.cmp td.plot svg { display: block; width: 240px; height: 26px; stroke: none; }
+.cmp tbody tr:hover { background: var(--surface-2); }
+.cmp .wrap { white-space: normal; }

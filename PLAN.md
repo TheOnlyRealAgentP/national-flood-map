@@ -167,3 +167,48 @@ GitHub Pages (repo national-flood-map)          Hugging Face dataset (national-f
   HF dataset: flood.pmtiles, streams.pmtiles, 2,107 GeoTIFFs, 2,109 reach CSVs, 256 ID shards,
   metadata.json, README (test file removed). Live `tests/ui_check.py` 15/15; extra live checks: feature-ID
   search -> Ogden River 10275840, About coverage/citation/dictionary, GeoTIFF + CSV downloads 206 with CORS.
+
+## Engineering tool (branch `engineering-tool`)
+
+### Decisions
+
+| Question | Choice |
+|---|---|
+| Order of what a section shows | flooded widths, FEMA's level, our estimate |
+| When an estimate is given | banks within 2 ft, at most 10% of the wet ground more than half a foot above them, no pit |
+| Larger flood lower than a smaller one | under half a foot: "about the same as"; more: both withdrawn |
+| Pits | wet ground 1 m below the river, or a 2-year flood that would be deeper than 8 m (order 1-4), 13 m (5-7), 25 m (8 and up). Two-year stages in the five watersheds below: 99 of 100 reaches of order 1-3 under 3.2 m, of orders 5 and 6 under 12.7 m |
+| Coordinates in files | NAD83 state plane in the state's own foot; UTM in US survey feet where there is no zone |
+| River bed, bank stations, n values, reach lengths | never filled in; the read-me lists them as missing |
+
+### Level check (2026-12-31)
+
+Question: how high does the map's water stand, and is it right? 80 of FEMA's cross sections (NAVD88, picked at random, crossing a
+HAND stream line) in each of five watersheds. The lines were lengthened until they left the 100-year flood. Ground: 3DEP at 1 m.
+
+*Recovering the level.* NOAA's HAND files (release 4.9.9.0) hold, for each piece of stream, a table of stage against flow, and
+HAND in millimeters. Stage for our flow, minus HAND, gives back the published 100-year area (overlap 0.996 to 1.000), once water
+shallower than 0.1 ft is dropped as NOAA's program does. Level = ground - HAND + stage.
+
+*Tables only.* At the edge of a flood HAND equals the stage, so ground at the edge minus stage is the bed the model
+measures from. Six floods and two banks give up to twelve readings; their middle value plus the stage is the level. It needs
+one stage per reach and flood, and no rasters.
+
+| 100-year level, ft | Sections | Median | Typical miss | 1 in 10 over |
+|---|---|---|---|---|
+| Recovered - FEMA, all | 400 | -1.5 | 2.7 | 11.4 |
+| ... Lower Weber UT | 80 | +0.9 | 2.4 | 6.8 |
+| ... Upper French Broad NC | 80 | -1.3 | 1.9 | 7.0 |
+| ... Middle Neuse NC | 80 | -1.7 | 1.9 | 4.1 |
+| ... Elm Fork Trinity TX | 80 | -0.9 | 2.9 | 7.2 |
+| ... Upper Red ND/MN | 80 | -10.4 | 10.4 | 21.2 |
+| Edge estimate - FEMA (43% of sections) | 172 | -1.8 | 2.7 | 12.4 |
+| Edge estimate - recovered | 172 | -0.1 | 0.5 | 3.0 |
+| Tables only - recovered (98% of sections) | 394 | -0.1 | 0.6 | 2.6 |
+| Tables only - FEMA | 394 | -1.3 | 2.8 | 11.4 |
+
+The levels are as good as the flows. At Fargo USGS gives 38,200 ft3/s for 100 years (121 years of record); the map uses 14,168.
+
+*A national run.* Tables only: about 5 GB to download (2.2 MB in each of 2,109 watersheds, from a random sample of 60), one to two
+hours on a laptop, one small file of stages to host. With the HAND rasters: 280 GB (+-41), more than two days of download at the
+speed seen here, and a terrain model on top. Not started; the owner decides.

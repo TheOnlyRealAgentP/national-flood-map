@@ -127,7 +127,7 @@ function profileSvg(s, { W, H, flood = section.flood, forFile = false }) {
   const base = T + plotH;
   for (const v of niceTicks(x0 * k, s.st[i1] * k, Math.max(2, (right - L) / 90))) out.push(`<line x1="${x(v / k).toFixed(1)}" x2="${x(v / k).toFixed(1)}" y1="${T}" y2="${base + floods.length * band + 6}" stroke="${grid}"/>`, text(x(v / k), base + floods.length * band + 19, fmt(v), `text-anchor="middle" fill="${soft}"`));
   const dir = s.flow > 0 ? 'left to right, looking downstream' : s.flow < 0 ? 'left to right, looking UPSTREAM' : 'direction of flow not known';
-  out.push(text(L, base + floods.length * band + 34, `Station, ${u}: ${dir}. Heights stretched ${fmt(sy / sx, sy / sx < 10 ? 1 : 0)}×.`, `fill="${soft}"`));
+  out.push(text(L, base + floods.length * band + 34, `${W < 480 ? '' : `Station, ${u}: `}${W < 480 ? dir[0].toUpperCase() + dir.slice(1) : dir}. ${W < 480 ? 'Heights' : 'Heights stretched'} ${fmt(sy / sx, sy / sx < 10 ? 1 : 0)}×.`, `fill="${soft}"`));
   // water of the chosen flood, only where a level is given
   if (pick?.verdict === V.GIVEN && !s.rough) {
     for (const [a, b] of runs((i) => i >= pick.first && i <= pick.last && s.z[i] < pick.level)) out.push(`<path d="${path(a, b)}L${x(s.st[b]).toFixed(1)},${y(pick.level).toFixed(1)}L${x(s.st[a]).toFixed(1)},${y(pick.level).toFixed(1)}Z" fill="${blue}" fill-opacity=".22" stroke="none"/>`);
@@ -159,6 +159,19 @@ function profileKey(s, file = false) {
   return out;
 }
 
+/** How the edges of our 100-year flood stand to FEMA's 1% level: { text, far } or null. */
+function againstFema(s) {
+  const near = (s.fema?.near || []).filter((f) => f.datum === 'NAVD88').map((f) => f.level), l = s.levels?.[PERIODS.indexOf(100)], u = section.unit;
+  if (!near.length || s.state !== 'ready' || !l || l.verdict === V.PIT) return null;
+  const lo = Math.min(...near), hi = Math.max(...near), edges = [l.left, l.right].filter(Number.isFinite), d = (v) => num(v);
+  if (l.verdict === V.DRY) return { far: true, text: 'This map shows no 100-year flood at the stream here, but FEMA has a level.' };
+  if (!edges.length) return null;
+  const under = lo - Math.max(...edges), over = Math.min(...edges) - hi;
+  if (under > 0.3) return { far: under > 0.9, text: `This map’s 100-year flood is smaller than FEMA’s here. Its edges lie at least ${d(under)} ${u} below FEMA’s level. Go by FEMA.` };
+  if (over > 0.3) return { far: over > 0.9, text: `This map’s 100-year flood is larger than FEMA’s here. Its edges lie at least ${d(over)} ${u} above FEMA’s level. Go by FEMA.` };
+  return { far: false, text: 'The edges of this map’s 100-year flood fit FEMA’s levels nearby.' };
+}
+
 /* ---------------------------------------------------------------- texts used on screen and in every file */
 const PIT_NOTE = 'Part of the wet ground is a pit or hollow, lower than the river or far deeper than a 2-year flood. The method behind the map (HAND) marks everything below the stream as flooded, at any flow and even without a connection. Gravel pits and other hollows can be shown flooded for that reason alone.';
 function sectionNotes(s) {
@@ -168,7 +181,8 @@ function sectionNotes(s) {
     `Flooded widths: National Flood Map ${META?.version || ''}, ${floods.map((l) => l.p).join('-, ')}-year extents (HAND method, NOAA National Water Model flows${BY_HUC.get(s.reach?.h) ? `, ${BY_HUC.get(s.reach.h).m} return periods` : ''}), in cells of about ${num(9.554 * k, 0)} ${section.unit}.`,
   ];
   if (s.fema?.near?.length) out.push(`FEMA levels: 1% annual chance (100-year) regulatory elevations at FEMA's own cross sections, from the National Flood Hazard Layer${s.fema.panel ? `, map panel ${s.fema.panel.id}${s.fema.panel.date ? `, effective ${s.fema.panel.date}` : ''}` : ''}${s.fema.letter ? `; changed by letter ${s.fema.letter.id}${s.fema.letter.date ? ` of ${s.fema.letter.date}` : ''}` : ''}.`);
-  out.push('Estimated levels: this map has no depths. A level is taken from the ground at the two edges of the flooded area, and only when they agree within 2 ft. In a first check on one Utah watershed, 13 of 46 sections passed; their typical miss against FEMA was 1.2 ft, and 1 in 10 missed by more than 4.8 ft.');
+  const versus = againstFema(s); if (versus) out.push(`Against FEMA: ${versus.text}`);
+  out.push('Estimated levels: this map has no depths. A level is taken from the ground at the two edges of the flooded area, and only when they agree within 2 ft. In a check on 400 FEMA sections in five watersheds, 172 passed; their typical miss against FEMA was 2.7 ft, and 1 in 10 missed by more than 12 ft. Agreeing banks do not prove a level right: where the map’s flow is wrong, so is the level.');
   if (s.low?.some(Boolean)) out.push(PIT_NOTE);
   out.push('Limits: research product. Not a FEMA regulatory map, not for insurance, permits or design without checking. Bridges, culverts, dams and local studies are not represented, and levees only in part.');
   return out;
@@ -255,9 +269,10 @@ function sideHtml(s) {
   else if (f.failed) fema = '<p class="sub">FEMA’s map service did not answer. That says nothing about whether there is a level here.</p>';
   else {
     const rows = f.near.map((q) => `<tr><td>Section ${esc(q.letter || 'without a letter')}${q.name ? `, ${esc(q.name.toLowerCase().replace(/\b[a-z]/g, (m) => m.toUpperCase()))}` : ''}</td><td>${q.where === 'here' ? 'at this line' : `${num(q.d, 0)} ${u} ${q.where || 'away'}`}</td><td><b>${num(q.level)} ${u}</b>${q.datum === 'NAVD88' ? '' : `<br><span class="sub">${esc(q.datum || 'datum not given')}, not drawn</span>`}</td></tr>`).join('');
-    const z = f.zone;
+    const z = f.zone, versus = againstFema(s);
     fema = (rows ? `<table class="tbl">${rows}</table>` : `<p>No FEMA cross section with a level within ${u === 'ft' ? '3,300 ft' : '1 km'}${z?.level != null ? `; the zone has one level: <b>${num(z.level)} ${u}</b> ${esc(z.datum)}` : ''}.</p>`)
       + (f.near.length === 2 ? '<p class="sub">The level at this line lies between the two. FEMA’s flood profile gives it.</p>' : '')
+      + (versus ? `<p class="${versus.far ? 'xs-box warn' : ''}">${esc(versus.text)}</p>` : '')
       + `<p class="sub">Zone ${esc(z ? z.code : 'not mapped')}${z?.sub ? ` (${esc(z.sub.toLowerCase())})` : ''}${f.panel ? ` · panel ${esc(f.panel.id)}, effective ${f.panel.date || 'date not given'}` : ''}${f.letter ? ` · revised by ${esc(f.letter.id)}` : ''} · <a href="${f.link}" target="_blank" rel="noopener">FEMA map center</a></p>`;
   }
   const floods = s.levels ? mappedFloods(s) : [];

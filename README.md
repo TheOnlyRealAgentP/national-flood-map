@@ -42,7 +42,7 @@ What is shown, surest first: the flooded widths; FEMA's 1% level at FEMA's own c
 our estimate of the level. This map has no depths, so the estimate comes from the ground at the two
 edges of a flood. It is withheld when the banks differ by more than 2 ft, when much of the wet ground is
 higher, when the flood fills a pit, or when a larger flood would come out lower than a smaller one.
-Checks against FEMA are in `PLAN.md`.
+Checks against FEMA and USGS gauges: `validation.html`, with the details in `PLAN.md`.
 
 HEC-RAS 7.0.1 has read the `.RASImport.sdf` file (2026-12-31; every point within 0.01 ft). The CSV table
 follows the columns in the HEC-RAS User's Manual and has not been tried in the program.

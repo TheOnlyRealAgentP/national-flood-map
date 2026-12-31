@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>How good is this map? · National Flood Map</title>
+<meta name="description" content="The National Flood Map checked against USGS gauges and FEMA flood levels: where it fits, where it is too low or too high, and why.">
+<link rel="canonical" href="https://nationalfloodmap.com/validation.html">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="validation.css">
+</head>
+<body class="page">
+<main>
+<p><a href="./">← Back to the map</a></p>
+<h1>How good is this map?</h1>
+<p class="lead" id="short">Reading the numbers…</p>
+<p>This page compares the map with two independent sources: peak-flow statistics from USGS stream gauges, and
+FEMA’s regulatory flood levels. The map was not adjusted to either of them. It is a research product. It is not a FEMA
+regulatory map, and not for insurance, permits or design without checking.</p>
+
+<h2>Flows, against USGS gauges</h2>
+<p>A flood map starts with a flow. For each return period the map uses a flow from NOAA’s National Water Model, and
+USGS computes one from the peaks a gauge has measured. <span id="how-many"></span></p>
+<p class="key"><span class="k-dot"></span>half of the gauges lie above this ratio, half below
+<span class="k-bar"></span>the middle half of the gauges <span class="k-one"></span>map equals gauge</p>
+<h3>By return period</h3><div id="t-periods"></div>
+<h3>By drainage area, 100-year flow</h3><div id="t-area"></div>
+<h3>By how the gauge is described, 100-year flow</h3><div id="t-kind"></div>
+<h3>By state, 100-year flow</h3><div id="t-state"></div>
+<p class="note">A state is listed when at least five of its gauges could be compared. Every gauge and its numbers:
+<a href="data/gauges.json" download>gauges.json</a>. On the map, click a stream with a gauge to see both curves.</p>
+
+<h2>Water levels, against FEMA</h2>
+<p>The map publishes where water stands, not how high. We went back to the files the map was made from and
+recovered the level behind it at FEMA’s cross sections, in five watersheds of different kinds. Recovered levels
+give back the published 100-year area almost exactly, so this tests the map itself.</p>
+<div id="t-levels"></div>
+<p>“Read from the edges” is what the cross-section tool can do today: take the ground at both edges of the flood, and
+give a level only when they agree within 2 ft. Its number is usually close to the map’s own level. It is no better than
+the map.</p>
+<p><strong>Agreeing banks do not prove a level right.</strong> At Fargo, North Dakota, the Red River fits both of its
+banks neatly, about 11 ft below FEMA’s level. USGS gives a 100-year flow of 38,200 ft³/s there, from 121 years of record. The
+map uses 14,168 ft³/s, less than the river carried in 2009 (29,500 ft³/s). The tool compares every section with FEMA’s
+levels nearby and says so when they do not fit.</p>
+
+<h2>What goes wrong, and where</h2>
+<ul>
+<li><strong>Flows that are too small or too large.</strong> This is the largest single cause. It cannot be seen from the map alone.
+Compare with a gauge or a FEMA study first.</li>
+<li><strong>Pits and hollows.</strong> The method (HAND) measures height above the nearest stream and marks everything
+lower than the stream as flooded, in every flood. Gravel pits near Uintah, Utah, show as flooded in the 2-year flood.</li>
+<li><strong>The channel below water.</strong> Lidar and older terrain data show the water surface on the day of the survey, not
+the bed. Small floods come out too wide.</li>
+<li><strong>Levees, dams, bridges and culverts</strong> are not represented, or only in part.</li>
+<li><strong>Side valleys and flat land.</strong> Each piece of stream floods only its own strip of land. Water does not spill
+into the next one.</li>
+</ul>
+
+<h2>How this was checked</h2>
+<p>Gauges: peak-flow statistics from the USGS StreamStats gage service, for every gauge that sits on a stream of this map. A gauge counts
+only if USGS and this map give drainage areas within 25% of each other. Both numbers are estimates. The USGS value has its own
+uncertainty, largest for short records and rare floods, and it includes the effect of dams where the gauge does.</p>
+<p>Levels: 80 of FEMA’s cross sections with a level in NAVD88, picked at random in each watershed, among those that cross a
+stream of the map. Lines were lengthened until they left the flood. Ground: USGS 3DEP. FEMA’s level belongs to FEMA’s flow, so part of
+each difference is a difference in flow, not in hydraulics.</p>
+
+<h2>Further reading</h2>
+<ul class="refs">
+<li>Aristizabal, F., et al. (2023). Extending Height Above Nearest Drainage to model multiple fluvial sources in flood inundation mapping applications for the U.S. National Water Model. <em>Water Resources Research</em>. <a href="https://doi.org/10.1029/2022WR032039">10.1029/2022WR032039</a></li>
+<li>Hales, R. C., Sowby, R. B., Williams, G. P., Nelson, E. J., Ames, D. P., Dundas, J. B., &amp; Ogden, J. (2022). SABER: A model-agnostic postprocessor for bias correcting discharge from large hydrologic models. <em>Hydrology</em>, 9(7), 113. <a href="https://doi.org/10.3390/hydrology9070113">10.3390/hydrology9070113</a></li>
+<li>Maghami, I., Ames, D. P., Aghababaei, A., Chapagain, A. R., Anderson, J. M., &amp; Garcia, J. J. (2026). How well do U.S. National Water Model short-range forecasts predict flood event timing and magnitude? <em>Journal of Hydrology: Regional Studies</em>, 64, 103108. <a href="https://doi.org/10.1016/j.ejrh.2026.103108">10.1016/j.ejrh.2026.103108</a></li>
+<li>Omer, C. R., Nelson, E. J., &amp; Zundel, A. K. (2003). Impact of varied data resolution on hydraulic modeling and floodplain delineation. <em>JAWRA</em>, 39(2), 467–475. <a href="https://doi.org/10.1111/j.1752-1688.2003.tb04399.x">10.1111/j.1752-1688.2003.tb04399.x</a></li>
+<li>Smemoe, C. M., Nelson, E. J., Zundel, A. K., &amp; Miller, A. W. (2007). Demonstrating floodplain uncertainty using flood probability maps. <em>JAWRA</em>, 43(2), 359–371. <a href="https://doi.org/10.1111/j.1752-1688.2007.00028.x">10.1111/j.1752-1688.2007.00028.x</a></li>
+<li>Wagle, P., et al. (2026). Integrating modeled flood maps from the National Water Model and diverse sources for enhanced forecasting and preparedness. <em>JAWRA</em>, 62(2), e70107. <a href="https://doi.org/10.1111/1752-1688.70107">10.1111/1752-1688.70107</a></li>
+</ul>
+<p class="note" id="made"></p>
+</main>
+<script src="validation.js"></script>
+</body>
+</html>
