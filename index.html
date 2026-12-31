@@ -218,6 +218,24 @@
     upstream drainage area, USGS gage, the discharge for each return period, and the flooded area within the
     reach's own catchment.</p>
 
+    <h3>Cross sections</h3>
+    <p>Choose <em>Section</em>, then click a stream for a section at right angles to it, or click two points. The
+    panel shows the ground from the USGS 3D Elevation Program and, below it, the width each flood covers. Then come
+    FEMA’s regulatory levels at FEMA’s own cross sections nearby, where there are any. Last comes our estimate.
+    This map holds extents and no depths, so a level can only be read from the ground at the two edges of a flood.
+    It is given only when both banks agree within 2 ft, and never when a larger flood would come out lower than a
+    smaller one.</p>
+    <p>In a first check on 46 of FEMA’s sections in one Utah watershed, 13 passed these rules. Their typical miss
+    against FEMA’s 1% level was 1.2 ft, and 1 in 10 missed by more than 4.8 ft. Sections can be saved as CSV, SVG, PNG,
+    DXF and a HEC-RAS package.</p>
+
+    <h3>Pits and hollows shown as flooded</h3>
+    <p>HAND measures how high each place lies above its nearest stream. Places <em>lower</em> than the stream get a
+    height of zero, so the map shows them flooded in every flood, with or without a connection to the river. Gravel
+    pits are the clearest case. Near Uintah, Utah, where the Weber River leaves its canyon, two pits up to about
+    100 ft deep beside the river show as flooded even in the 2-year flood. A cross section marks such ground in
+    amber.</p>
+
     <h3>Data dictionary</h3>
     <div id="dictionary"></div>
 
@@ -249,6 +267,8 @@
 <script src="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js"></script>
 <script src="https://unpkg.com/pmtiles@3.2.1/dist/pmtiles.js"></script>
 <script src="app.js"></script>
+<script src="section-data.js"></script>
 <script src="section.js"></script>
+<script src="section-export.js"></script>
 </body>
 </html>

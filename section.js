@@ -1,201 +1,414 @@
-/* Cross sections (prototype): draw a line, or click a stream for one at right angles.
- *
- * Ground: USGS 3DEP, read as one small image around the line. Flooded widths: the bit masks of
- * flood.pmtiles at zoom 14 (9.55 m cells). Levels are ESTIMATED from the ground at the edges of
- * the flooded area on both banks, by core/ (Rust, lib/nfm_core.wasm), and withheld when the
- * banks do not agree. Classic script: shares map, tileValues, openDetails... with app.js.
+/* Cross sections, part 2: the tool. Draw a line or click a stream; keep, name, move and turn
+ * sections; the panel with the profile. What is shown, in order of how sure it is: the flooded
+ * widths of this map, FEMA's regulatory level, then our own estimate, and that only when the
+ * rules in core/ let it pass. Numbers: section-data.js. Files: section-export.js.
  */
 'use strict';
 
-const FT = 1 / 0.3048;
-const DEP = 'https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage';
-const VERDICT = ['estimated', 'not flooded here', 'no level: the line ends inside the flood', 'no level: the banks do not agree', 'no level: much of the wet ground is higher than the banks'];
-// gap bridged (m), largest bank difference (m), largest share of wet ground above, edge window (m)
-const LIMITS = [30, 0.61, 0.1, 6]; // the core takes the stream's station as a fifth number
-const section = { mode: null, from: null, list: [], unit: 'ft' };
+const section = { mode: false, from: null, list: [], cur: null, unit: store.get('unit', 'ft'), flood: 100, view: 'line', stretch: 'fit', nextId: 1 };
+const unitK = () => (section.unit === 'ft' ? FT : 1);
+const num = (v, d = 1) => (Number.isFinite(v) ? fmt(v * unitK(), d) : '–');
+const femaColor = () => (isDark() ? '#b9a5ff' : '#6b2fb3');
+const pitColor = () => (isDark() ? '#e0a33e' : '#a65f00');
 
-/* ---------------------------------------------------------------- Rust core */
-const corePromise = fetch('lib/nfm_core.wasm').then((r) => r.arrayBuffer()).then((b) => WebAssembly.instantiate(b, {})).then((m) => m.instance.exports);
-function withArrays(core, arrays, outN, fn) {
-  const ptrs = arrays.map((a) => { const p = core.alloc(a.length); new Float64Array(core.memory.buffer, p, a.length).set(a); return p; });
-  const out = core.alloc(outN);
-  fn(...ptrs, out);
-  const res = Array.from(new Float64Array(core.memory.buffer, out, outN));
-  arrays.forEach((a, i) => core.release(ptrs[i], a.length));
-  core.release(out, outN);
-  return res;
-}
-const stationsOf = (core, pts) => withArrays(core, [pts.flat()], pts.length, (p, o) => core.stations(p, pts.length, o));
-function levelOf(core, st, z, mask, bit, stream = NaN) {
-  const [v, first, last, left, right, level, width, total, stretches, above] =
-    withArrays(core, [st, z, mask, [...LIMITS, stream]], 10, (a, b, c, l, o) => core.section_level(a, b, c, st.length, bit, l, o));
-  return { verdict: v, first, last, left, right, level, width, total, stretches, above };
-}
-
-/* ---------------------------------------------------------------- ground and flood along a line */
-// Uncompressed 32-bit float TIFF, strips or tiles, as the 3DEP service writes it.
-function readFloatTiff(buf) {
-  const d = new DataView(buf), le = d.getUint16(0) === 0x4949;
-  const u16 = (o) => d.getUint16(o, le), u32 = (o) => d.getUint32(o, le);
-  if (u16(2) !== 42) throw new Error('not a TIFF');
-  const ifd = u32(4), tag = {};
-  for (let i = 0; i < u16(ifd); i++) {
-    const o = ifd + 2 + 12 * i, type = u16(o + 2), n = u32(o + 4), size = { 3: 2, 4: 4, 12: 8 }[type];
-    if (!size) continue;
-    const at = n * size > 4 ? u32(o + 8) : o + 8;
-    tag[u16(o)] = Array.from({ length: n }, (_, k) => (type === 3 ? u16(at + 2 * k) : type === 4 ? u32(at + 4 * k) : d.getFloat64(at + 8 * k, le)));
-  }
-  const W = tag[256][0], H = tag[257][0];
-  if ((tag[259]?.[0] ?? 1) !== 1 || tag[258][0] !== 32 || tag[339]?.[0] !== 3) throw new Error('unexpected elevation format');
-  const tiled = !!tag[322], bw = tiled ? tag[322][0] : W, bh = tiled ? tag[323][0] : (tag[278]?.[0] ?? H);
-  const offs = tag[tiled ? 324 : 273], across = Math.ceil(W / bw), z = new Float32Array(W * H);
-  offs.forEach((off, k) => {
-    const x0 = (k % across) * bw, y0 = Math.floor(k / across) * bh;
-    for (let y = 0; y < bh && y0 + y < H; y++) for (let x = 0; x < bw && x0 + x < W; x++) z[(y0 + y) * W + x0 + x] = d.getFloat32(off + 4 * (y * bw + x), le);
-  });
-  // where the picture really lies: the service widens the box it was asked for when cells are not square
-  const [dx, dy] = tag[33550], tie = tag[33922];
-  return { W, H, z, dx, dy, x0: tie[3] - tie[0] * dx, y0: tie[4] + tie[1] * dy };
-}
-
-const demCache = new Map();
-async function ground(pts) {
-  const R = 6378137, merc = ([lo, la]) => [R * lo * Math.PI / 180, R * Math.asinh(Math.tan(la * Math.PI / 180))];
-  const q = pts.map(merc), k = Math.cos(pts[0][1] * Math.PI / 180), pad = 20 / k; // Web Mercator metres are 1/k ground metres
-  const xs = q.map((p) => p[0]), ys = q.map((p) => p[1]);
-  const w = Math.min(...xs) - pad, e = Math.max(...xs) + pad, s = Math.min(...ys) - pad, n = Math.max(...ys) + pad;
-  const cell = Math.max(1 / k, Math.max(e - w, n - s) / 1600), size = [Math.ceil((e - w) / cell), Math.ceil((n - s) / cell)];
-  const box = [w, n - size[1] * cell, w + size[0] * cell, n].map((v) => v.toFixed(2));
-  const url = `${DEP}?bbox=${box}&bboxSR=3857&imageSR=3857&size=${size}&format=tiff&pixelType=F32&interpolation=RSP_BilinearInterpolation&f=image`;
-  if (!demCache.has(url)) {
-    const p = fetch(url, { signal: AbortSignal.timeout(60000) }).then((r) => { if (!r.ok) throw new Error(`3DEP ${r.status}`); return r.arrayBuffer(); }).then(readFloatTiff);
-    demCache.set(url, p); p.catch(() => demCache.delete(url));
-  }
-  const g = await demCache.get(url);
-  const at = (x, y) => { const v = g.z[Math.min(g.H - 1, Math.max(0, y)) * g.W + Math.min(g.W - 1, Math.max(0, x))]; return v > -1000 && v < 9000 ? v : NaN; };
-  return { step: cell * k, z: q.map(([px, py]) => {
-    const x = (px - g.x0) / g.dx - 0.5, y = (g.y0 - py) / g.dy - 0.5, i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j;
-    return (at(i, j) * (1 - fx) + at(i + 1, j) * fx) * (1 - fy) + (at(i, j + 1) * (1 - fx) + at(i + 1, j + 1) * fx) * fy;
-  }) };
-}
-async function maskAt(pts) {
-  const n = 256 * 2 ** 14, tiles = new Map();
-  const cell = pts.map(([lo, la]) => {
-    const s = Math.sin(la * Math.PI / 180);
-    return [Math.floor((lo + 180) / 360 * n), Math.floor((0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n)];
-  });
-  for (const [x, y] of cell) { const k = `${x >> 8}/${y >> 8}`; if (!tiles.has(k)) tiles.set(k, tileValues(14, x >> 8, y >> 8)); }
-  for (const [k, p] of tiles) tiles.set(k, await p);
-  return cell.map(([x, y]) => tiles.get(`${x >> 8}/${y >> 8}`)?.[(y & 255) * 256 + (x & 255)] ?? 0);
-}
-
-const move = ([lo, la], east, north) => [lo + east / (111320 * Math.cos(la * Math.PI / 180)), la + north / 110950];
-function along(a, b, spacing) {
-  const len = Math.hypot((b[0] - a[0]) * 111320 * Math.cos(a[1] * Math.PI / 180), (b[1] - a[1]) * 110950);
-  const n = Math.max(2, Math.min(3000, Math.ceil(len / spacing) + 1));
-  return Array.from({ length: n }, (_, i) => [a[0] + (b[0] - a[0]) * i / (n - 1), a[1] + (b[1] - a[1]) * i / (n - 1)]);
-}
-
-/* ---------------------------------------------------------------- one section */
-async function makeSection(a, b, name, stream = NaN) {
-  toast('Reading the ground from USGS…', 20000);
-  const core = await corePromise;
-  const pts = along(a, b, 2), st = stationsOf(core, pts);
-  const [g, mask] = await Promise.all([ground(pts), maskAt(pts)]);
-  const levels = PERIODS.map((p, bit) => ({ p, ...levelOf(core, st, g.z, mask, bit, stream) }));
-  const s = { name, a, b, stream, pts, st, z: g.z, mask, levels, step: g.step };
+/* ---------------------------------------------------------------- making and keeping sections */
+function addSection(a, b, more = {}) {
+  const s = { id: section.nextId++, a, b, flow: 0, at: null, stream: null, reach: null, name: '', ...more }; // at: where the stream is, 0 at a, 1 at b
   section.list.push(s);
-  $('#toast').hidden = true;
-  showSection(s); drawLines();
+  if (!s.name) s.name = s.reach?.n || (s.reach ? `Reach ${s.reach.id}` : `Section ${section.list.length}`);
+  openSection(s);
   return s;
 }
 
-// A line at right angles to the stream, long enough to leave the largest mapped flood on both sides.
-async function sectionAt(lngLat, reach) {
-  const lines = reach.geometry.type === 'LineString' ? [reach.geometry.coordinates] : reach.geometry.coordinates;
-  const k = Math.cos(lngLat.lat * Math.PI / 180) * 111320, m = 110950;
-  let best = null;
-  for (const l of lines) for (let i = 1; i < l.length; i++) {
-    const ax = (l[i - 1][0] - lngLat.lng) * k, ay = (l[i - 1][1] - lngLat.lat) * m, bx = (l[i][0] - lngLat.lng) * k, by = (l[i][1] - lngLat.lat) * m;
-    const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L2));
-    const d = Math.hypot(ax + t * dx, ay + t * dy);
-    if (!best || d < best.d) best = { d, l, i, at: [ax + t * dx, ay + t * dy] };
+/** Fill in everything that depends on where the line is. */
+async function measure(s) {
+  const turn = s.turn = (s.turn || 0) + 1, stale = () => s.turn !== turn;
+  Object.assign(s, { state: 'busy', problem: null, fema: null, source: null, rough: false });
+  const pts = along(s.a, s.b, 2);
+  try {
+    const core = await corePromise;
+    const st = stationsOf(core, pts);
+    s.stream = s.at == null ? null : s.at * st.at(-1);
+    const blank = pts.map(() => NaN);
+    const fill = (z) => Object.assign(s, { pts, st, z, ...analyse(core, st, z, s.mask, s.stream, s.reach?.o) });
+    s.mask = await maskAt(pts).catch(() => { throw new Error('The flood map tiles did not load.'); });
+    if (stale()) return;
+    fill(blank);
+    const real = ground(pts);
+    // something to look at while USGS answers, clearly marked, without levels
+    roughGround(pts).then((z) => { if (!stale() && s.state === 'busy') { Object.assign(s, { z, rough: true }); refreshSection(s); } }).catch(() => {});
+    try {
+      const g = await real;
+      if (stale()) return;
+      if (!g.z.some(Number.isFinite)) throw new Error('USGS has no ground data on this line.');
+      s.rough = false; s.step = g.step; fill(g.z); s.state = 'ready';
+    } catch (e) {
+      if (stale()) return;
+      console.warn(e);
+      s.state = 'failed'; s.problem = /no ground/.test(e.message) ? e.message : 'The USGS elevation service did not answer.';
+    }
+    refreshSection(s);
+    const middle = pts[Math.round((s.stream ?? st.at(-1) / 2) / st.at(-1) * (pts.length - 1))];
+    if (s.state === 'ready') groundSource(middle).then((d) => { if (!stale()) { s.source = d; refreshSection(s); } }).catch(() => {});
+    femaAt(s).then((f) => { if (!stale()) { s.fema = f; refreshSection(s); } }).catch((e) => { console.warn(e); if (!stale()) { s.fema = { failed: true }; refreshSection(s); } });
+  } catch (e) {
+    if (stale()) return;
+    console.warn(e); s.state = 'failed'; s.problem = e.message; refreshSection(s);
   }
-  // direction from vertices about 100 m up and down the line, so one kink does not turn the section
-  const walk = (dir) => { let i = dir < 0 ? best.i - 1 : best.i, p; do { p = [(best.l[i][0] - lngLat.lng) * k, (best.l[i][1] - lngLat.lat) * m]; i += dir; } while (best.l[i] && Math.hypot(p[0] - best.at[0], p[1] - best.at[1]) < 100); return p; };
-  const u = walk(-1), v = walk(1), L = Math.hypot(v[0] - u[0], v[1] - u[1]) || 1, nx = -(v[1] - u[1]) / L, ny = (v[0] - u[0]) / L;
-  const c = move([lngLat.lng, lngLat.lat], best.at[0], best.at[1]);
-  const reachOut = async (sign) => { // stop after 150 m of dry ground, at most 3 km
-    const p = along(c, move(c, nx * sign * 3000, ny * sign * 3000), 10), w = await maskAt(p);
-    let last = 0; for (let i = 0; i < w.length; i++) { if (w[i]) last = i; else if (i - last > 15) break; }
-    return Math.max(60, Math.min(3000, last * 10 + 100));
-  };
-  // left bank first, looking downstream (NWM reaches are digitized downstream)
-  const left = await reachOut(1), right = await reachOut(-1);
-  return makeSection(move(c, nx * left, ny * left), move(c, -nx * right, -ny * right), reach.properties.n || `Reach ${reach.properties.id}`, left);
+}
+const forget = (s) => Object.assign(s, { st: null, levels: null, low: null, plot: null, point: null }); // the line has changed
+function placeStream(s) {
+  const x = crossing(s.a, s.b);
+  if (!x) { s.at = null; s.flow = 0; s.reach = null; return; }
+  s.at = x.t; s.reach = x.reach; s.flow = leftFirst(s.a, s.b, x.east, x.north) ? 1 : -1;
+  if (s.flow < 0) turnRound(s); // left to right looking downstream, as HEC-RAS wants it
+}
+function turnRound(s) {
+  [s.a, s.b] = [s.b, s.a]; s.flow = -s.flow;
+  if (s.at != null) s.at = 1 - s.at;
+}
+function saveSections() {
+  const rows = section.list.map((s) => [...s.a.map((v) => v.toFixed(6)), ...s.b.map((v) => v.toFixed(6)), s.flow, s.at == null ? '' : s.at.toFixed(5), s.reach?.id ?? '', s.reach?.h ?? '', s.reach?.o ?? '', encodeURIComponent(s.name)].join(','));
+  setHashParam('xs', rows.length ? rows.join(';') : null);
+  store.set('sections', rows);
+}
+function loadSections() {
+  const rows = getHashParam('xs')?.split(';') || store.get('sections', []);
+  for (const r of rows) {
+    const [a0, a1, b0, b1, flow, at, id, h, o, name] = r.split(',');
+    const q = [a0, a1, b0, b1].map(Number);
+    if (q.some((v) => !Number.isFinite(v)) || Math.abs(q[0]) > 180 || Math.abs(q[2]) > 180 || Math.abs(q[1]) > 85 || Math.abs(q[3]) > 85 || metres(q.slice(0, 2), q.slice(2)) > 17000) continue;
+    let title = ''; try { title = decodeURIComponent(name || ''); } catch { /* damaged link */ }
+    section.list.push({ id: section.nextId++, a: q.slice(0, 2), b: q.slice(2), flow: Math.sign(Number(flow)) || 0, at: at && Number(at) >= 0 && Number(at) <= 1 ? Number(at) : null,
+      reach: id ? { id: Number(id), h, o: Number(o) || null, n: '' } : null, name: title.slice(0, 60) || `Section ${section.list.length + 1}` });
+  }
+}
+
+/* ---------------------------------------------------------------- the profile */
+function niceTicks(a, b, n) { // steps of 1, 2 or 5
+  const raw = (b - a) / n, e = 10 ** Math.floor(Math.log10(raw)), st = [1, 2, 5, 10].find((m) => m * e >= raw * 0.999) * e, o = [];
+  for (let i = Math.ceil(a / st - 1e-6); i * st <= b + st * 1e-6; i++) o.push(i ? i * st : 0);
+  return o;
+}
+const mappedFloods = (s) => s.levels.filter((l) => l.verdict !== V.DRY || l.p !== 500 || BY_HUC.get(s.reach?.h)?.p?.includes(500));
+const levelText = (s, l) => {
+  const d = (v) => `${num(v)} ${section.unit}`;
+  return { [V.GIVEN]: `about ${d(l.level)}`, [V.DRY]: s.stream == null || !l.total ? 'not flooded' : 'not flooded at the stream', [V.OPEN]: 'no level: the line ends inside the flood', [V.BANKS]: `no level: the banks differ by ${d(Math.abs(l.left - l.right))}`,
+    [V.ABOVE]: 'no level: much of the wet ground is higher than the banks', [V.PIT]: 'no level: the flood fills a pit or hollow',
+    [V.CONTRADICTS]: 'no level: it contradicts another flood', [V.SAME]: `about the same as the ${l.same}-year` }[l.verdict];
+};
+
+/** The profile as SVG. Returns the picture and the scales, so that pointing can be turned into stations. */
+function profileSvg(s, { W, H, flood = section.flood, forFile = false }) {
+  const k = unitK(), u = section.unit, floods = mappedFloods(s), ramp = RAMP[forFile ? 'light' : themeKey()], F = PERIODS.indexOf(flood);
+  const ink = forFile ? '#1a1a19' : 'var(--text)', soft = forFile ? '#6b6a64' : 'var(--muted)', grid = forFile ? '#dedcd6' : 'var(--border)', blue = forFile ? '#1c5cab' : 'var(--accent)';
+  const fema = forFile ? '#6b2fb3' : femaColor(), pit = forFile ? '#a65f00' : pitColor();
+  const L = 54, R = 62, T = 20, band = 9, B = floods.length * band + 40, plotW = W - L - R, plotH = Math.max(60, H - T - B);
+  const total = s.st.at(-1);
+  let i0 = 0, i1 = s.st.length - 1;
+  if (section.view === 'flood' && s.mask.some(Boolean)) {
+    const wet = s.mask.map((m, i) => (m ? i : -1)).filter((i) => i >= 0), pad = Math.max(10, Math.round((wet.at(-1) - wet[0]) * 0.12));
+    i0 = Math.max(0, wet[0] - pad); i1 = Math.min(i1, wet.at(-1) + pad);
+  }
+  const zs = s.z.slice(i0, i1 + 1).filter(Number.isFinite), pick = s.levels[F];
+  if (!zs.length) return { svg: `<div class="xs-wait" style="height:${H}px">${s.state === 'busy' ? 'Reading the ground from USGS…' : esc(s.problem || 'No ground data.')}</div>` };
+  let lo = Math.min(...zs), hi = Math.max(...zs, pick?.verdict === V.GIVEN ? pick.level : -Infinity);
+  const near = (s.fema?.near || []).filter((f) => f.datum === 'NAVD88');
+  for (const f of near) if (f.level > lo && f.level < hi + Math.max(2, (hi - lo) * 0.25)) hi = Math.max(hi, f.level);
+  const span = Math.max(hi - lo, 0.5); lo -= span * 0.04; hi += span * 0.06;
+  let sx = plotW / (s.st[i1] - s.st[i0]), sy = plotH / (hi - lo);
+  if (section.stretch !== 'fit') { const v = Number(section.stretch); if (sy / sx > v) sy = sx * v; else sx = sy / v; } // as large as fits at the chosen ratio
+  const x0 = s.st[i0], x = (v) => L + (v - x0) * sx, y = (v) => T + plotH - (v - lo) * sy, right = x(s.st[i1]);
+  const path = (from, to, f = (i) => s.z[i]) => { let d = '', pen = false; for (let i = from; i <= to; i++) { const v = f(i); if (Number.isFinite(v)) { d += `${pen ? 'L' : 'M'}${x(s.st[i]).toFixed(1)},${y(v).toFixed(1)}`; pen = true; } else pen = false; } return d; };
+  const runs = (test) => { const o = []; let a = -1; for (let i = i0; i <= i1 + 1; i++) { const on = i <= i1 && test(i); if (on && a < 0) a = i; if (!on && a >= 0) { o.push([a, i - 1]); a = -1; } } return o; };
+  const half = (total / (s.st.length - 1)) / 2, text = (tx, ty, t, more = '') => `<text x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" ${more}>${t}</text>`;
+  const out = [];
+  for (const v of niceTicks(lo * k, hi * k, Math.max(3, plotH / 34))) out.push(`<line x1="${L}" x2="${right.toFixed(1)}" y1="${y(v / k).toFixed(1)}" y2="${y(v / k).toFixed(1)}" stroke="${grid}"/>`, text(L - 7, y(v / k) + 4, fmt(v, v % 1 ? 1 : 0), `text-anchor="end" fill="${soft}"`));
+  const base = T + plotH;
+  for (const v of niceTicks(x0 * k, s.st[i1] * k, Math.max(2, (right - L) / 90))) out.push(`<line x1="${x(v / k).toFixed(1)}" x2="${x(v / k).toFixed(1)}" y1="${T}" y2="${base + floods.length * band + 6}" stroke="${grid}"/>`, text(x(v / k), base + floods.length * band + 19, fmt(v), `text-anchor="middle" fill="${soft}"`));
+  const dir = s.flow > 0 ? 'left to right, looking downstream' : s.flow < 0 ? 'left to right, looking UPSTREAM' : 'direction of flow not known';
+  out.push(text(L, base + floods.length * band + 34, `Station, ${u}: ${dir}. Heights stretched ${fmt(sy / sx, sy / sx < 10 ? 1 : 0)}×.`, `fill="${soft}"`));
+  // water of the chosen flood, only where a level is given
+  if (pick?.verdict === V.GIVEN && !s.rough) {
+    for (const [a, b] of runs((i) => i >= pick.first && i <= pick.last && s.z[i] < pick.level)) out.push(`<path d="${path(a, b)}L${x(s.st[b]).toFixed(1)},${y(pick.level).toFixed(1)}L${x(s.st[a]).toFixed(1)},${y(pick.level).toFixed(1)}Z" fill="${blue}" fill-opacity=".22" stroke="none"/>`);
+    out.push(`<line x1="${x(s.st[pick.first]).toFixed(1)}" x2="${x(s.st[pick.last]).toFixed(1)}" y1="${y(pick.level).toFixed(1)}" y2="${y(pick.level).toFixed(1)}" stroke="${blue}" stroke-width="1.6" stroke-dasharray="5 3"/>`);
+  }
+  if (near.length === 2 && near.every((f) => f.level >= lo && f.level <= hi)) out.push(`<rect x="${L}" width="${(right - L).toFixed(1)}" y="${y(Math.max(near[0].level, near[1].level)).toFixed(1)}" height="${Math.abs(y(near[0].level) - y(near[1].level)).toFixed(1)}" fill="${fema}" fill-opacity=".1"/>`);
+  for (const f of near) if (f.level >= lo && f.level <= hi) out.push(`<line x1="${L}" x2="${right.toFixed(1)}" y1="${y(f.level).toFixed(1)}" y2="${y(f.level).toFixed(1)}" stroke="${fema}" stroke-width="1.4"/>`);
+  out.push(`<path d="${path(i0, i1)}" fill="none" stroke="${ink}" stroke-width="1.8" ${s.rough ? 'stroke-dasharray="2 4"' : ''}/>`);
+  for (const [a, b] of runs((i) => s.low?.[i])) out.push(`<path d="${path(a, b)}" fill="none" stroke="${pit}" stroke-width="4"/>`);
+  if (s.stream != null && s.stream >= x0 && s.stream <= s.st[i1]) out.push(`<path d="M${(x(s.stream) - 5).toFixed(1)},${T - 8}h10l-5,7z" fill="${blue}"/>`, `<line x1="${x(s.stream).toFixed(1)}" x2="${x(s.stream).toFixed(1)}" y1="${T}" y2="${base}" stroke="${blue}" stroke-opacity=".45"/>`, text(x(s.stream) + 9, T - 2, 'stream', `fill="${blue}"`));
+  floods.forEach((l, n) => {
+    const bit = PERIODS.indexOf(l.p), yy = base + 4 + n * band;
+    for (const [a, b] of runs((i) => s.mask[i] >> bit & 1)) out.push(`<rect x="${Math.max(L, x(s.st[a] - half)).toFixed(1)}" y="${yy}" width="${Math.max(1, x(Math.min(total, s.st[b] + half)) - x(Math.max(0, s.st[a] - half))).toFixed(1)}" height="${band - 2.5}" fill="${ramp[bit]}"/>`);
+    out.push(text(L - 7, yy + 6.5, `${l.p}-yr`, `text-anchor="end" font-size="9" fill="${soft}"`), text(right + 6, yy + 6.5, l.total ? `${num(l.total, 0)} ${u}` : 'dry', `font-size="9" fill="${ink}"`));
+  });
+  const says = `${s.name}: ground from ${num(Math.min(...zs))} to ${num(Math.max(...zs))} ${u}, NAVD88. Flooded widths: ${floods.map((l) => `${l.p}-year ${l.total ? `${num(l.total, 0)} ${u}` : 'dry'}`).join(', ')}.`;
+  return { svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-size="11" font-family="Inter, Arial, sans-serif" stroke-linejoin="round" ${forFile ? '' : 'tabindex="0" role="img"'} aria-label="${esc(says)}">${out.join('')}${forFile ? '' : `<g class="xs-cursor" hidden><line y1="${T}" y2="${base + floods.length * band + 4}" stroke="var(--highlight)"/><circle r="4" fill="var(--highlight)"/></g>`}</svg>`,
+    x, y, i0, i1, exaggeration: sy / sx, says };
+}
+
+/** What the colors and lines of the picture mean, as [kind, color, text]. */
+function profileKey(s, file = false) {
+  const u = section.unit, pick = s.levels[PERIODS.indexOf(section.flood)], out = [];
+  const blue = file ? '#1c5cab' : 'var(--accent)';
+  out.push(['line', file ? '#1a1a19' : 'var(--text)', s.rough ? 'Ground, ROUGH preview' : 'Ground, USGS 3DEP']);
+  for (const f of (s.fema?.near || []).filter((q) => q.datum === 'NAVD88')) out.push(['line', file ? '#6b2fb3' : femaColor(), `FEMA 1% at section ${f.letter || '(no letter)'}: ${num(f.level)} ${u}`]);
+  if (pick?.verdict === V.GIVEN && !s.rough) out.push(['dash', blue, `${pick.p}-year, our estimate: about ${num(pick.level)} ${u}`]);
+  if (s.low?.some(Boolean)) out.push(['thick', file ? '#a65f00' : pitColor(), 'Likely a pit or hollow']);
+  return out;
+}
+
+/* ---------------------------------------------------------------- texts used on screen and in every file */
+const PIT_NOTE = 'Part of the wet ground is a pit or hollow, lower than the river or far deeper than a 2-year flood. The method behind the map (HAND) marks everything below the stream as flooded, at any flow and even without a connection. Gravel pits and other hollows can be shown flooded for that reason alone.';
+function sectionNotes(s) {
+  const g = s.source, floods = mappedFloods(s), k = Math.cos(s.a[1] * Math.PI / 180);
+  const out = [
+    `Ground: USGS 3D Elevation Program (3DEP), NAVD88${g ? `, ${g.res < 5 ? `${fmt(g.res)} m` : `about ${fmt(g.res)} m`} cells${g.project ? `, ${g.project}` : ''}${g.from ? `, surveyed ${g.from}${g.to && g.to !== g.from ? ` to ${g.to}` : ''}` : ''}` : ''}. Read on ${new Date().toISOString().slice(0, 10)}, every ${num(s.st.at(-1) / (s.st.length - 1))} ${section.unit}. Where a river held water during the survey, this is the water surface, not the bed.`,
+    `Flooded widths: National Flood Map ${META?.version || ''}, ${floods.map((l) => l.p).join('-, ')}-year extents (HAND method, NOAA National Water Model flows${BY_HUC.get(s.reach?.h) ? `, ${BY_HUC.get(s.reach.h).m} return periods` : ''}), in cells of about ${num(9.554 * k, 0)} ${section.unit}.`,
+  ];
+  if (s.fema?.near?.length) out.push(`FEMA levels: 1% annual chance (100-year) regulatory elevations at FEMA's own cross sections, from the National Flood Hazard Layer${s.fema.panel ? `, map panel ${s.fema.panel.id}${s.fema.panel.date ? `, effective ${s.fema.panel.date}` : ''}` : ''}${s.fema.letter ? `; changed by letter ${s.fema.letter.id}${s.fema.letter.date ? ` of ${s.fema.letter.date}` : ''}` : ''}.`);
+  out.push('Estimated levels: this map has no depths. A level is taken from the ground at the two edges of the flooded area, and only when they agree within 2 ft. In a first check on one Utah watershed, 13 of 46 sections passed; their typical miss against FEMA was 1.2 ft, and 1 in 10 missed by more than 4.8 ft.');
+  if (s.low?.some(Boolean)) out.push(PIT_NOTE);
+  out.push('Limits: research product. Not a FEMA regulatory map, not for insurance, permits or design without checking. Bridges, culverts, dams and local studies are not represented, and levees only in part.');
+  return out;
 }
 
 /* ---------------------------------------------------------------- panel */
-function showSection(s) {
-  const k = section.unit === 'ft' ? FT : 1, u = section.unit;
-  const W = 640, H = 300, L = 52, R = 10, T = 12, B = 74, zs = s.z.filter(Number.isFinite), len = s.st[s.st.length - 1];
-  if (!zs.length) { openDetails('<h2>Cross section</h2><p class="msg">USGS 3DEP has no ground data on this line.</p>'); return; }
-  const lo = Math.min(...zs), hi0 = Math.max(...zs), hi = hi0 + (hi0 - lo || 1) * 0.05;
-  const x = (v) => L + (W - L - R) * v / len, y = (v) => T + (H - T - B) * (hi - v) / (hi - lo || 1);
-  const ticks = (a, b, n) => { const st = niceMax((b - a) / n), o = []; for (let v = Math.ceil(a / st) * st; v <= b + 1e-9; v += st) o.push(v); return o; };
-  const shown = s.levels.filter((l) => l.p !== 500 || l.verdict !== 1), ramp = RAMP[themeKey()];
-  const line = s.st.map((v, i) => (Number.isFinite(s.z[i]) ? `${x(v).toFixed(1)},${y(s.z[i]).toFixed(1)}` : '')).filter(Boolean).join(' ');
-  const big = [...shown].reverse().find((l) => l.verdict === 0);
-  const ve = ((H - T - B) / (hi - lo || 1)) / ((W - L - R) / len);
-  const bands = shown.map((l, i) => {
-    const yy = H - B + 18 + i * 7; let out = '', start = -1;
-    for (let j = 0; j <= s.mask.length; j++) { const w = s.mask[j] >> PERIODS.indexOf(l.p) & 1; if (w && start < 0) start = j; if (!w && start >= 0) { out += `<rect x="${x(s.st[start]).toFixed(1)}" y="${yy}" width="${Math.max(1, x(s.st[j - 1]) - x(s.st[start])).toFixed(1)}" height="5" fill="${ramp[PERIODS.indexOf(l.p)]}"/>`; start = -1; } }
-    return out + `<text x="${L - 6}" y="${yy + 5}" text-anchor="end" style="font-size:7px">${l.p}-yr</text>`;
-  }).join('');
-  const f1 = (v) => (Number.isFinite(v) ? fmt(v * k, 1) : '–');
-  openDetails(`<div class="kicker">Cross section ${section.list.indexOf(s) + 1}</div><h2>${esc(s.name)}</h2>
-    <p class="subtitle">${fmt(len * k)} ${u} long, from left to right as drawn · vertical exaggeration ${fmt(ve, 1)}×</p>
-    <div class="chart xs"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Ground profile with the flooded width of each return period">
-      <g class="grid">${ticks(lo * k, hi * k, 5).map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v / k)}" y2="${y(v / k)}"/>`).join('')}</g>
-      <g class="axis">${ticks(lo * k, hi * k, 5).map((v) => `<text x="${L - 6}" y="${y(v / k) + 4}" text-anchor="end">${fmt(v, 0)}</text>`).join('')}
-        ${ticks(0, len * k, 6).map((v) => `<text x="${x(v / k)}" y="${H - B + 13}" text-anchor="middle">${fmt(v)}</text>`).join('')}${bands}</g>
-      ${big ? `<line class="wl" x1="${x(s.st[big.first])}" x2="${x(s.st[big.last])}" y1="${y(big.level)}" y2="${y(big.level)}"/><text class="wlt" x="${x(s.st[big.last]) - 4}" y="${y(big.level) - 5}" text-anchor="end">${big.p}-yr, estimated ${f1(big.level)} ${u}</text>` : ''}
-      ${Number.isFinite(s.stream) ? `<line class="str" x1="${x(s.stream)}" x2="${x(s.stream)}" y1="${T}" y2="${H - B}"/><text class="wlt" x="${x(s.stream) + 4}" y="${T + 8}">stream line</text>` : ''}<polyline class="ground" points="${line}"/></svg></div>
-    ${table(['Flood', `Width, ${u}`, `Left bank, ${u}`, `Right bank, ${u}`, `Difference, ${u}`, 'Water level'], shown.map((l) => [`${l.p}-year`, l.verdict === 1 ? '–' : fmt(l.width * k), f1(l.left), f1(l.right), f1(Math.abs(l.left - l.right)), l.verdict === 0 ? `about ${f1(l.level)}, estimated` : VERDICT[l.verdict]]))}
-    <p class="note">Elevations in ${u === 'ft' ? 'feet' : 'meters'}, NAVD88. Ground: USGS 3DEP, read every ${fmt(Math.max(1, s.step) * k, 1)} ${u}. It shows the water surface, not the bed, where a river held water during the survey.
-    Flooded widths: this map's extents, in cells of about ${fmt(9.554 * Math.cos(s.a[1] * Math.PI / 180) * k)} ${u}. The map has no depths: a level is estimated from the ground at the edges of the flood. Not for design or permits without checking.</p>
-    <div class="actions-row"><button class="btn" data-xs-unit>Show in ${u === 'ft' ? 'meters' : 'feet'}</button><button class="btn" data-xs-csv>CSV</button></div>`);
-  $('[data-xs-unit]').addEventListener('click', () => { section.unit = u === 'ft' ? 'm' : 'ft'; showSection(s); });
-  $('[data-xs-csv]').addEventListener('click', () => downloadBlob('cross-section.csv', csv([`station_${u}`, `ground_navd88_${u}`, 'longitude', 'latitude', ...shown.map((l) => `flooded_${l.p}yr`)],
-    s.st.map((v, i) => [(v * k).toFixed(2), Number.isFinite(s.z[i]) ? (s.z[i] * k).toFixed(2) : '', s.pts[i][0].toFixed(7), s.pts[i][1].toFixed(7), ...shown.map((l) => s.mask[i] >> PERIODS.indexOf(l.p) & 1)]))));
+function dock() {
+  let d = $('#dock');
+  if (d) return d;
+  d = document.createElement('section');
+  d.id = 'dock'; d.className = 'dock'; d.hidden = true; d.setAttribute('aria-label', 'Cross sections');
+  $('.layout').append(d);
+  new ResizeObserver(() => { clearTimeout(dock.t); dock.t = setTimeout(() => section.cur && !d.hidden && drawProfile(section.cur), 80); }).observe(d);
+  return d;
+}
+function openSection(s) {
+  section.cur = s;
+  document.body.classList.add('has-dock');
+  if (innerWidth <= 1200 && innerWidth > 760 && !state.leftCollapsed) { section.reopen = true; setLeftCollapsed(true); }
+  $('#panel-left').classList.remove('open');
+  if (innerWidth <= 1200) $('#panel-right').hidden = true;
+  dock().hidden = false; $('#toast').hidden = true;
+  $('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'); // its (i) button opens it again
+  if (!s.st) measure(s);
+  renderDock(); syncMap(); keepInView(s); saveSections();
+}
+function closeDock() {
+  dock().hidden = true; document.body.classList.remove('has-dock'); section.cur = null; setSectionMode(false);
+  if (section.reopen) { section.reopen = false; setLeftCollapsed(false); }
+  syncMap();
+}
+function removeSection(s) {
+  const i = section.list.indexOf(s); section.list.splice(i, 1);
+  s.turn = -1; saveSections();
+  const next = section.list[Math.min(i, section.list.length - 1)];
+  if (next) openSection(next); else closeDock();
+}
+function refreshSection(s) { if (s === section.cur) { renderDock(); syncMap(); } }
+
+function renderDock() {
+  const s = section.cur, d = dock(); if (!s) return;
+  const typing = document.activeElement?.id === 'xs-name', caret = typing ? document.activeElement.selectionStart : 0, u = section.unit;
+  const facing = s.flow > 0 ? 'Looking downstream' : s.flow < 0 ? 'Looking upstream' : 'Direction of flow not known';
+  d.innerHTML = `<div class="dock-head">
+      <div class="xs-tabs" role="tablist" aria-label="Sections">${section.list.map((q, i) => `<button role="tab" data-id="${q.id}" aria-selected="${q === s}"><b>${i + 1}</b> ${esc(q.name)}</button>`).join('')}
+        <button class="xs-new" data-new title="Add a section">+ New</button></div>
+      <div class="dock-tools">
+        <div class="menu-wrap"><button class="btn" data-files aria-label="Download" aria-haspopup="true" aria-expanded="false" ${s.state === 'ready' ? '' : 'disabled'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 17v3h16v-3"/></svg><span>Download</span></button><div class="menu up" id="xs-menu" hidden></div></div>
+        <button class="btn" data-unit title="Switch units">${u === 'ft' ? 'ft' : 'm'}</button>
+        <button class="icon-btn" data-remove title="Delete this section" aria-label="Delete this section"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg></button>
+        <button class="icon-btn" data-close-dock title="Close" aria-label="Close the sections panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </div></div>
+    <div class="dock-body"><div class="xs-left">
+      <div class="xs-bar"><input id="xs-name" value="${esc(s.name)}" maxlength="60" aria-label="Name of this section">
+        <span class="xs-facing">${facing}</span>
+        <button class="link" data-flip>Flip</button>
+        <label>Show <select id="xs-view"><option value="line">whole line</option><option value="flood">flooded part</option></select></label>
+        <label>Vertical <select id="xs-stretch">${['fit', 1, 2, 5, 10, 20, 50].map((v) => `<option value="${v}">${v === 'fit' ? 'fit' : `${v}×`}</option>`).join('')}</select></label></div>
+      <div class="xs-key"></div><div class="xs-chart"></div><div class="xs-at" aria-live="polite"></div></div>
+      <div class="xs-side">${sideHtml(s)}</div></div>`;
+  $('#xs-view').value = section.view; $('#xs-stretch').value = section.stretch;
+  drawProfile(s);
+  if (typing) { $('#xs-name').focus(); $('#xs-name').setSelectionRange(caret, caret); }
+  const on = (sel, ev, fn) => $$(sel, d).forEach((el) => el.addEventListener(ev, fn));
+  on('[data-id]', 'click', (e) => openSection(section.list.find((q) => q.id === Number(e.currentTarget.dataset.id))));
+  on('[data-new]', 'click', (e) => setSectionMode(true, e.detail === 0));
+  on('[data-remove]', 'click', () => removeSection(s));
+  on('[data-close-dock]', 'click', closeDock);
+  on('[data-unit]', 'click', () => { section.unit = u === 'ft' ? 'm' : 'ft'; store.set('unit', section.unit); renderDock(); });
+  on('[data-flip]', 'click', () => { turnRound(s); forget(s); openSection(s); });
+  on('[data-again]', 'click', () => { measure(s); renderDock(); });
+  on('[data-flood]', 'change', (e) => { section.flood = Number(e.target.value); drawProfile(s); });
+  on('#xs-view', 'change', (e) => { section.view = e.target.value; drawProfile(s); });
+  on('#xs-stretch', 'change', (e) => { section.stretch = e.target.value; drawProfile(s); });
+  on('#xs-name', 'input', (e) => { s.name = e.target.value; $(`[data-id="${s.id}"]`, d).lastChild.textContent = ` ${s.name}`; saveSections(); syncMap(); });
+  on('[data-files]', 'click', (e) => { e.stopPropagation(); fileMenu(s, e.currentTarget); });
 }
 
-function drawLines() {
-  const data = { type: 'FeatureCollection', features: section.list.map((s, i) => ({ type: 'Feature', properties: { n: String(i + 1) }, geometry: { type: 'LineString', coordinates: [s.a, s.b] } })) };
-  if (map.getSource('xs')) { map.getSource('xs').setData(data); return; }
-  map.addSource('xs', { type: 'geojson', data });
-  map.addLayer({ id: 'xs', type: 'line', source: 'xs', paint: { 'line-color': '#eb6834', 'line-width': 3 } });
+function sideHtml(s) {
+  const u = section.unit, f = s.fema;
+  if (s.state === 'failed') return `<div class="xs-box warn"><strong>${esc(s.problem)}</strong><p>${s.rough ? 'The dotted ground is a coarse preview, good for finding the valley and nothing else.' : ''} Levels and downloads need the USGS data.</p><button class="btn" data-again>Try again</button></div>`;
+  let fema;
+  if (!f) fema = '<p class="sub">Asking FEMA…</p>';
+  else if (f.failed) fema = '<p class="sub">FEMA’s map service did not answer. That says nothing about whether there is a level here.</p>';
+  else {
+    const rows = f.near.map((q) => `<tr><td>Section ${esc(q.letter || 'without a letter')}${q.name ? `, ${esc(q.name.toLowerCase().replace(/\b[a-z]/g, (m) => m.toUpperCase()))}` : ''}</td><td>${q.where === 'here' ? 'at this line' : `${num(q.d, 0)} ${u} ${q.where || 'away'}`}</td><td><b>${num(q.level)} ${u}</b>${q.datum === 'NAVD88' ? '' : `<br><span class="sub">${esc(q.datum || 'datum not given')}, not drawn</span>`}</td></tr>`).join('');
+    const z = f.zone;
+    fema = (rows ? `<table class="tbl">${rows}</table>` : `<p>No FEMA cross section with a level within ${u === 'ft' ? '3,300 ft' : '1 km'}${z?.level != null ? `; the zone has one level: <b>${num(z.level)} ${u}</b> ${esc(z.datum)}` : ''}.</p>`)
+      + (f.near.length === 2 ? '<p class="sub">The level at this line lies between the two. FEMA’s flood profile gives it.</p>' : '')
+      + `<p class="sub">Zone ${esc(z ? z.code : 'not mapped')}${z?.sub ? ` (${esc(z.sub.toLowerCase())})` : ''}${f.panel ? ` · panel ${esc(f.panel.id)}, effective ${f.panel.date || 'date not given'}` : ''}${f.letter ? ` · revised by ${esc(f.letter.id)}` : ''} · <a href="${f.link}" target="_blank" rel="noopener">FEMA map center</a></p>`;
+  }
+  const floods = s.levels ? mappedFloods(s) : [];
+  const ours = s.state !== 'ready' ? '<p class="sub">Waiting for the ground…</p>'
+    : `<table class="tbl xs-ours"><thead><tr><th>Flood</th><th>Left bank</th><th>Right bank</th><th>Level, ${u}</th></tr></thead><tbody>${floods.map((l) => `<tr><td><label><input type="radio" name="xs-flood" data-flood value="${l.p}" ${l.p === section.flood ? 'checked' : ''}> ${l.p}-year</label></td><td>${num(l.left)}</td><td>${num(l.right)}</td><td class="${l.verdict === V.GIVEN ? '' : 'why'}">${levelText(s, l)}</td></tr>`).join('')}</tbody></table>`;
+  return `${s.low?.some(Boolean) ? `<div class="xs-box warn"><p>${PIT_NOTE}</p></div>` : ''}
+    <h3 style="--c:${femaColor()}">FEMA’s regulatory level <span class="sub">1% (100-year), NAVD88</span></h3>${fema}
+    <h3>Our estimate <span class="sub">from the flood’s edges; often not possible</span></h3>${ours}
+    <details><summary>Sources and limits</summary>${s.levels ? sectionNotes(s).map((t) => `<p class="note">${esc(t)}</p>`).join('') : ''}</details>`;
 }
 
-/* ---------------------------------------------------------------- tool */
-function setSectionMode(on) {
-  section.mode = on ? 'pick' : null; section.from = null;
+function drawProfile(s) {
+  const box = $('.xs-chart'); if (!box || !s.st) { if (box) box.innerHTML = '<div class="xs-wait">Reading the flood map…</div>'; return; }
+  $('.xs-key').innerHTML = s.z.some(Number.isFinite) ? profileKey(s).map(([kind, c, t]) => `<span><i class="${kind}" style="--c:${c}"></i>${esc(t)}</span>`).join('') : '';
+  // the key decides how much height is left, so the picture comes after it
+  const W = Math.max(280, box.clientWidth), H = innerWidth <= 760 ? 270 : Math.max(150, box.clientHeight);
+  const p = s.plot = profileSvg(s, { W, H });
+  box.innerHTML = p.svg;
+  const svg = $('svg', box); if (!svg) return;
+  const stationAt = (e) => { const r = svg.getBoundingClientRect(); return s.st[p.i0] + ((e.clientX - r.left) * W / r.width - p.x(s.st[p.i0])) / ((p.x(s.st[p.i1]) - p.x(s.st[p.i0])) / (s.st[p.i1] - s.st[p.i0])); };
+  const toIndex = (v) => Math.max(p.i0, Math.min(p.i1, Math.round(v / s.st.at(-1) * (s.st.length - 1))));
+  svg.addEventListener('pointermove', (e) => s.st && pointAt(s, toIndex(stationAt(e))));
+  svg.addEventListener('pointerleave', () => pointAt(s, null));
+  svg.addEventListener('keydown', (e) => {
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (!step) return;
+    e.preventDefault(); if (s.st) pointAt(s, Math.max(p.i0, Math.min(p.i1, (s.point ?? toIndex(s.stream ?? s.st.at(-1) / 2)) + step * (e.shiftKey ? 10 : 1))));
+  });
+}
+/** One place on the line, shown in the profile, in words and on the map. */
+function pointAt(s, i) {
+  if (s !== section.cur || !s.st) return;
+  s.point = i;
+  const g = $('.xs-cursor'), at = $('.xs-at'); if (!g || !at) return;
+  g.toggleAttribute('hidden', i == null);
+  map.getSource('xs-dot')?.setData(i == null ? NONE : { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: s.pts[i] } });
+  if (i == null) { at.textContent = ''; return; }
+  const px = s.plot.x(s.st[i]), dot = $('circle', g), l = $('line', g);
+  l.setAttribute('x1', px); l.setAttribute('x2', px); dot.setAttribute('cx', px); dot.setAttribute('cy', Number.isFinite(s.z[i]) ? s.plot.y(s.z[i]) : -9);
+  const first = PERIODS.find((_, b) => s.mask[i] >> b & 1);
+  at.textContent = `Station ${num(s.st[i], 0)} ${section.unit} · ground ${num(s.z[i])} ${section.unit}${s.rough ? ' (rough)' : ''} · ${first ? `flooded from the ${first}-year flood up` : 'not flooded'}${s.low?.[i] ? ', but likely a pit or hollow' : ''} · ${s.pts[i][1].toFixed(5)}, ${s.pts[i][0].toFixed(5)}`;
+}
+
+/* ---------------------------------------------------------------- map */
+const NONE = { type: 'FeatureCollection', features: [] };
+function sectionShapes() {
+  return { type: 'FeatureCollection', features: section.list.flatMap((s, i) => {
+    const on = s === section.cur, out = [{ type: 'Feature', properties: { id: s.id, on, label: `${i + 1} ${s.name}` }, geometry: { type: 'LineString', coordinates: [s.a, s.b] } }];
+    if (on) for (const f of s.fema?.near || []) out.push({ type: 'Feature', properties: { fema: true, label: `FEMA ${f.letter}` }, geometry: { type: 'LineString', coordinates: f.line } });
+    return out;
+  }) };
+}
+// app.js puts these into its style, so they survive a change of basemap or theme
+window.nfmStyle = {
+  sources: () => ({ xs: { type: 'geojson', data: sectionShapes() }, 'xs-dot': { type: 'geojson', data: NONE } }),
+  layers: () => {
+    const c = isDark() ? '#f08a5d' : '#d9480f', halo = isDark() ? '#121314' : '#ffffff', label = (id, filter, color) => ({ id, type: 'symbol', source: 'xs', filter, layout: { 'text-field': ['get', 'label'], 'text-font': ['Noto Sans Bold'], 'text-size': 12, 'symbol-placement': 'line-center', 'text-offset': [0, -0.9] }, paint: { 'text-color': color, 'text-halo-color': halo, 'text-halo-width': 1.6 } });
+    return [
+      { id: 'xs-fema', type: 'line', source: 'xs', filter: ['has', 'fema'], paint: { 'line-color': femaColor(), 'line-width': 2, 'line-dasharray': [3, 2] } },
+      { id: 'xs-case', type: 'line', source: 'xs', filter: ['has', 'id'], paint: { 'line-color': halo, 'line-width': ['case', ['get', 'on'], 7, 4] } },
+      { id: 'xs', type: 'line', source: 'xs', filter: ['has', 'id'], paint: { 'line-color': c, 'line-width': ['case', ['get', 'on'], 3.5, 2] } },
+      label('xs-fema-label', ['has', 'fema'], femaColor()), label('xs-label', ['has', 'id'], c),
+      { id: 'xs-dot', type: 'circle', source: 'xs-dot', paint: { 'circle-radius': 6, 'circle-color': c, 'circle-stroke-color': halo, 'circle-stroke-width': 2 } },
+    ];
+  },
+};
+let handles = [];
+function syncMap() {
+  map.getSource('xs')?.setData(sectionShapes());
+  if (!section.cur) map.getSource('xs-dot')?.setData(NONE);
+  const s = section.cur;
+  handles.forEach((h) => h.remove()); handles = [];
+  if (!s) return;
+  for (const end of ['a', 'b']) {
+    const el = document.createElement('div');
+    el.className = 'xs-end'; el.title = 'Drag to move this end';
+    el.textContent = s.flow ? ((end === 'a') === (s.flow > 0) ? 'L' : 'R') : '';
+    const h = new maplibregl.Marker({ element: el, draggable: true }).setLngLat(s[end]).addTo(map);
+    h.on('drag', () => { const p = h.getLngLat(); s[end] = [p.lng, p.lat]; map.getSource('xs')?.setData(sectionShapes()); });
+    h.on('dragend', () => {
+      if (metres(s.a, s.b) > 16100) { const o = s[end === 'a' ? 'b' : 'a'], t = 16000 / metres(s.a, s.b); s[end] = [o[0] + (s[end][0] - o[0]) * t, o[1] + (s[end][1] - o[1]) * t]; toast('A section can be up to 10 miles long.'); }
+      placeStream(s); forget(s); openSection(s);
+    });
+    handles.push(h);
+  }
+}
+/** Keep the line in the part of the map that no panel covers. */
+function keepInView(s) {
+  requestAnimationFrame(() => {
+    const m = $('#map').getBoundingClientRect(), d = $('#dock').getBoundingClientRect(), phone = innerWidth <= 760;
+    const pad = { top: 50, bottom: m.bottom - d.top + 40, left: phone || state.leftCollapsed ? 40 : 370, right: 70 };
+    const inside = [s.a, s.b].map((p) => map.project(p)).every((p) => p.x > pad.left + 10 && p.x < m.width - pad.right + 40 && p.y > pad.top - 30 && p.y < m.height - pad.bottom + 20);
+    const wide = Math.hypot(map.project(s.a).x - map.project(s.b).x, map.project(s.a).y - map.project(s.b).y) > 60;
+    if (inside && wide) return;
+    map.fitBounds([[Math.min(s.a[0], s.b[0]), Math.min(s.a[1], s.b[1])], [Math.max(s.a[0], s.b[0]), Math.max(s.a[1], s.b[1])]], { padding: pad, maxZoom: 15.5, duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 600 });
+  });
+}
+
+/* ---------------------------------------------------------------- picking on the map */
+function setSectionMode(on, byKeys = false) {
+  section.mode = on; section.from = null;
   $('#btn-section').setAttribute('aria-pressed', String(on));
-  map.getCanvas().style.cursor = on ? 'crosshair' : '';
-  if (on) toast('Click a stream for a section at right angles, or click two points.', 5000);
+  document.body.classList.toggle('picking', on); document.body.classList.toggle('by-keys', on && byKeys);
+  if (on) { if (innerWidth <= 760) $('#panel-left').classList.remove('open'); toast(byKeys ? 'Move the map with the arrow keys and press Enter on a stream, or at each end of a line. Esc stops.' : 'Click a stream for a section at right angles, or click two points. Esc stops.', 7000); if (byKeys) map.getCanvas().focus(); }
 }
+function pickedPoint(lngLat, point) {
+  if (map.getZoom() < 9) { toast('Zoom in closer first, so that the streams show.', 4000); return; }
+  const p = [lngLat.lng, lngLat.lat];
+  if (!section.from) {
+    const reach = state.streams && pickReach(point);
+    if (reach) {
+      setSectionMode(false);
+      squareTo(lngLat, reach).then(({ a, b, at, reach: r }) => addSection(a, b, { at, reach: r, flow: 1 })).catch((e) => { console.warn(e); toast('The flood map tiles did not load. Try again.', 5000); });
+      return;
+    }
+    section.from = p; toast('Now the other end.', 6000); map.getSource('xs-dot')?.setData({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: p } });
+    return;
+  }
+  const a = section.from, long = metres(a, p);
+  if (long < 10) { toast('The two ends are the same place. Click the other end.', 4000); return; }
+  if (long > 16100) { toast('A section can be up to 10 miles long.', 4000); return; }
+  setSectionMode(false);
+  addLine(a, p);
+}
+function addLine(a, b) { const s = { a, b, flow: 0, at: null, reach: null }; placeStream(s); return addSection(s.a, s.b, { flow: s.flow, at: s.at, reach: s.reach }); }
 // app.js asks this first on every map click; true means the click was used here
 window.nfmTool = (e) => {
-  if (!section.mode) return false;
-  const fail = (err) => { console.warn(err); toast('The USGS elevation service did not answer. Try again in a minute.', 6000); };
-  if (!section.from) {
-    const reach = pickReach(e.point);
-    if (reach) { setSectionMode(false); sectionAt(e.lngLat, reach).catch(fail); return true; }
-    section.from = [e.lngLat.lng, e.lngLat.lat]; toast('Now click the other end.', 5000); return true;
-  }
-  const a = section.from; setSectionMode(false);
-  makeSection(a, [e.lngLat.lng, e.lngLat.lat], 'Drawn section').catch(fail);
-  return true;
+  if (section.mode) { pickedPoint(e.lngLat, e.point); return true; }
+  const hit = map.getLayer('xs') && map.queryRenderedFeatures([[e.point.x - 6, e.point.y - 6], [e.point.x + 6, e.point.y + 6]], { layers: ['xs'] })[0];
+  const s = hit && section.list.find((q) => q.id === hit.properties.id);
+  if (!s || s === section.cur) return !!s;
+  openSection(s); return true;
 };
-$('#btn-section').addEventListener('click', () => setSectionMode(section.mode == null));
-window.__nfmSection = { section, makeSection, sectionAt, readFloatTiff };
+// app.js calls this once the map exists
+window.nfmReady = () => {
+  loadSections();
+  map.once('load', () => { syncMap(); if (section.list.length && getHashParam('xs')) openSection(section.list[0]); });
+  map.on('mousemove', (e) => {
+    const s = section.cur; if (!s?.st || !s.plot?.x) return;
+    const p = map.project(s.a), q = map.project(s.b), dx = q.x - p.x, dy = q.y - p.y, t = ((e.point.x - p.x) * dx + (e.point.y - p.y) * dy) / (dx * dx + dy * dy || 1);
+    const near = t >= 0 && t <= 1 && Math.hypot(p.x + t * dx - e.point.x, p.y + t * dy - e.point.y) < 14;
+    if (near) { section.overMap = true; document.body.classList.add('on-section'); pointAt(s, Math.round(t * (s.st.length - 1))); } else if (section.overMap) { section.overMap = false; document.body.classList.remove('on-section'); pointAt(s, null); }
+  });
+};
+document.addEventListener('keydown', (e) => {
+  if (!section.mode) return;
+  if (e.key === 'Escape') { setSectionMode(false); map.getSource('xs-dot')?.setData(NONE); $('#toast').hidden = true; }
+  if (e.key === 'Enter' && document.activeElement === map.getCanvas()) { e.preventDefault(); const c = map.getCenter(); pickedPoint(c, map.project(c)); }
+});
+// colors in the picture follow the theme
+const recolor = () => section.cur && refreshSection(section.cur);
+new MutationObserver(recolor).observe(document.documentElement, { attributeFilter: ['data-theme'] });
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', recolor);
+$('#btn-section').addEventListener('click', (e) => (section.mode ? setSectionMode(false) : section.list.length && !section.cur ? openSection(section.list[0]) : setSectionMode(true, e.detail === 0)));
+window.__nfmSection = { section, addSection, addLine, openSection, crossing, RULES };

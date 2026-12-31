@@ -261,6 +261,7 @@ function buildStyle() {
         attribution: 'Watersheds: USGS WBD' },
       streams: { type: 'vector', url: 'pmtiles://' + CONFIG.dataBase + 'streams.pmtiles', promoteId: 'id',
         attribution: 'Streams: NOAA NWM, NHDPlus V2' },
+      ...window.nfmStyle?.sources(),
     },
     layers: [
       { id: 'bg', type: 'background', paint: { 'background-color': p.bg } },
@@ -355,6 +356,7 @@ function buildStyle() {
         filter: ['==', ['get', 'class'], 'state'],
         layout: { 'text-field': NAME, 'text-font': FONT, 'text-size': 11, 'text-transform': 'uppercase', 'text-letter-spacing': 0.12 },
         paint: { 'text-color': sat ? '#fff' : p.label, 'text-opacity': 0.6, 'text-halo-color': sat ? 'rgba(0,0,0,0.7)' : p.labelHalo, 'text-halo-width': 1.2 } },
+      ...(window.nfmStyle?.layers() ?? []),
     ],
   };
 }
@@ -376,6 +378,8 @@ function initMap() {
   map.addControl(new maplibregl.ScaleControl({ unit: 'imperial' }), 'bottom-right');
   map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-right');
   map.addControl(new maplibregl.GeolocateControl({ fitBoundsOptions: { maxZoom: 11 } }), 'top-right');
+
+  window.nfmReady?.();
 
   // thin loading bar while tiles are in flight (shown only if loading lasts > 250 ms)
   let loadT = null;
@@ -407,7 +411,8 @@ function initMap() {
       if (hovered) map.setFeatureState({ source: 'huc8', sourceLayer: 'huc8', id: hovered }, { hover: true });
     }
     map.getCanvas().style.cursor = reach || huc ? 'pointer' : '';
-    if (reach) {
+    if (document.body.classList.contains('on-section')) hoverPopup.remove(); // the profile says more
+    else if (reach) {
       hoverPopup.setLngLat(e.lngLat).setHTML(`<strong>${esc(reach.properties.n || 'Unnamed reach')}</strong><br>100-yr ${fmtSig(reach.properties.q100)} m³/s`).addTo(map);
     } else if (huc && map.getZoom() < 9) {
       const c = BY_HUC.get(h);

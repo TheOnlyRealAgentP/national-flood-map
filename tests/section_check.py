@@ -1,9 +1,9 @@
-"""Browser checks for the cross-section tool, against the published data and the live USGS service.
+"""Browser checks for the cross-section tool, against the published data and the live services.
 
-    python tests/section_check.py [--shots DIR]
+    python tests/section_check.py [--out DIR] [--only wide,phone,...]
 
-Runs Chromium with a temporary HOME, so nothing is left in the user's folders. The numbers on the
-page are compared with a second USGS service (the Elevation Point Query Service).
+Chromium runs with a temporary HOME, so nothing is left in the user's folders. Pictures and one
+of each export file go to DIR; tests/export_check.py reads the files with other programs.
 """
 import json
 import os
@@ -20,9 +20,20 @@ os.environ.update(HOME=tmp.name, PLAYWRIGHT_BROWSERS_PATH=browsers,
                   **{f"XDG_{k}_HOME": os.path.join(tmp.name, k.lower()) for k in ("CONFIG", "DATA", "CACHE", "STATE")})
 from playwright.sync_api import sync_playwright  # noqa: E402
 
-shots = sys.argv[sys.argv.index("--shots") + 1] if "--shots" in sys.argv else None
+
+def arg(name, default=None):
+    return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
+
+
+OUT = arg("--out", os.path.join(tmp.name, "out"))
+ONLY = set(arg("--only", "").split(",")) - {""}
+os.makedirs(OUT, exist_ok=True)
 PORT = 8093
 srv = subprocess.Popen([sys.executable, os.path.join(REPO, "build", "serve.py"), str(PORT)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+URL = f"http://localhost:{PORT}/?hosted"
+MORGAN = "#map=13.6/41.0452/-111.69"
+# a line across the gravel pit south of the Weber River at Uintah, Utah, and the river north of it
+PIT = "#map=14/41.134/-111.903&xs=-111.904200,41.130050,-111.902000,41.137500,1,0.64,,16020102,5,Uintah%20pit"
 bad = 0
 
 
@@ -46,55 +57,221 @@ def ground(lon, lat):
     return None
 
 
-def ready(page):
+def tiles(page):
     page.wait_for_function("window.__nfm?.map?.isStyleLoaded() && window.__nfm.map.areTilesLoaded()", timeout=90000)
-    time.sleep(1.5)
+    page.wait_for_timeout(1500)
+
+
+def cur(page, what):
+    return page.evaluate(f"(() => {{ const s = window.__nfmSection.section.cur; return s && ({what}); }})()")
+
+
+def settled(page, state="ready"):
+    page.wait_for_function(f"window.__nfmSection.section.cur?.state === '{state}'", timeout=200000)
+    if state == "ready":
+        page.wait_for_function("window.__nfmSection.section.cur?.fema && window.__nfmSection.section.cur?.source", timeout=90000)
+    page.wait_for_timeout(900)
+
+
+def stream(page, name):
+    """A place on screen where the named stream can be clicked."""
+    return page.evaluate("""(name) => { const m = window.__nfm.map, W = innerWidth, box = m.getCanvas().getBoundingClientRect();
+        for (const f of m.queryRenderedFeatures({layers: ['streams']}).filter((f) => f.properties.n === name)) for (const l of f.geometry.type === 'LineString' ? [f.geometry.coordinates] : f.geometry.coordinates) for (let i = 1; i < l.length; i++) {
+          const s = m.project([(l[i][0] + l[i-1][0]) / 2, (l[i][1] + l[i-1][1]) / 2]);
+          const x = s.x + box.left, y = s.y + box.top, el = document.elementFromPoint(x, y);
+          if (x > 60 && x < W - 90 && y > 170 && y < innerHeight - 90 && el === m.getCanvas()) return {x, y}; } return null; }""", name)
+
+
+def fits(page, name, width):
+    check(f"{name}: no horizontal scroll", page.evaluate("document.documentElement.scrollWidth") <= width)
 
 
 try:
     time.sleep(1.5)
     with sync_playwright() as p:
         b = p.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
-        for name, w, h, mobile in (("wide", 1440, 900, False), ("tablet", 1000, 700, True), ("phone", 390, 844, True)):
-            ctx = b.new_context(viewport={"width": w, "height": h}, is_mobile=mobile, has_touch=mobile, device_scale_factor=1 if name == "wide" else 2)
+
+        def visit(where, w=1440, h=900, mobile=False, block=None):
+            ctx = b.new_context(viewport={"width": w, "height": h}, is_mobile=mobile, has_touch=mobile, device_scale_factor=2 if mobile else 1, accept_downloads=True)
             page = ctx.new_page()
-            errors = []
-            page.on("pageerror", lambda e: errors.append(str(e)))
-            page.goto(f"http://localhost:{PORT}/?hosted#map=13.2/41.045/-111.69", wait_until="domcontentloaded")
-            ready(page)
-            # the largest stream in view, away from the panels
-            pt = page.evaluate("""() => { const m = window.__nfm.map, c = m.getCanvas(), W = c.clientWidth, H = c.clientHeight;
-                const f = m.queryRenderedFeatures({layers: ['streams']}).sort((a, b) => b.properties.o - a.properties.o);
-                for (const ft of f) for (const l of ft.geometry.type === 'LineString' ? [ft.geometry.coordinates] : ft.geometry.coordinates) for (const q of l) {
-                  const s = m.project(q); if (s.x > (W > 760 ? 380 : 40) && s.x < W - 90 && s.y > 120 && s.y < H * 0.6) return {x: s.x, y: s.y, o: ft.properties.o, n: ft.properties.n}; } return null; }""")
-            check(f"{name}: a stream is in view", bool(pt), json.dumps(pt))
+            page.errors = []
+            page.on("pageerror", lambda e: page.errors.append(str(e)))
+            page.blocked = [block] if block else []
+            page.route("**/*", lambda r: r.abort() if any(x and x in r.request.url for x in page.blocked) else r.continue_())
+            page.goto(URL + where, wait_until="domcontentloaded")
+            tiles(page)
+            return page
+
+        def click_weber(page):
             page.click("#btn-section")
-            t = time.time()
-            box = page.locator("#map").bounding_box()
-            page.mouse.click(box["x"] + pt["x"], box["y"] + pt["y"])
-            try:
-                page.wait_for_selector(".xs .ground", timeout=75000)
-            except Exception:
-                check(f"{name}: section drawn", False, page.inner_text("#toast")); continue
-            took = time.time() - t
-            s = page.evaluate("""() => { const s = window.__nfmSection.section.list.at(-1); return { len: s.st.at(-1), n: s.st.length, step: s.step, a: s.a, b: s.b, mid: s.pts[Math.floor(s.pts.length / 3)], z: s.z[Math.floor(s.pts.length / 3)], levels: s.levels }; }""")
-            check(f"{name}: section drawn", s["n"] > 20, f"{s['len']:.0f} m, {s['n']} points, {took:.1f} s")
-            if name == "wide":
-                q = ground(*s["mid"])
-                if q is None:
-                    print("SKIP ground against the USGS point service (it did not answer)")
-                else:
-                    check("ground agrees with the USGS point service within 0.3 m", abs(q - s["z"]) < 0.3, f"{s['z']:.2f} / {q:.2f} m")
-                with page.expect_download() as d:
-                    page.click("[data-xs-csv]")
-                rows = open(d.value.path()).read().splitlines()
-                check("CSV has one row per point, in feet", len(rows) == s["n"] + 1 and abs(float(rows[-1].split(",")[0]) - s["len"] / 0.3048) < 0.02, rows[0])
-            check(f"{name}: no horizontal scroll", page.evaluate("document.documentElement.scrollWidth") <= w)
-            check(f"{name}: no page errors", not errors, "; ".join(errors[:2]))
-            if shots:
-                os.makedirs(shots, exist_ok=True)
-                page.screenshot(path=os.path.join(shots, f"section-{name}.png"))
-            ctx.close()
+            at = stream(page, "Weber River")
+            assert at, "the Weber River is not on screen"
+            page.mouse.click(at["x"], at["y"])
+            page.wait_for_selector("#dock:not([hidden])", timeout=20000)
+
+        def want(name):
+            return not ONLY or name in ONLY
+
+        if want("wide"):
+            page = visit("#map=14.2/41.0475/-111.7045")
+            click_weber(page)
+            settled(page)
+            s = cur(page, "{ len: s.st.at(-1), n: s.st.length, z: s.z, pts: s.pts, levels: s.levels, flow: s.flow, stream: s.stream, fema: s.fema, source: s.source, name: s.name, at: s.at }")
+            check("section made from a click on a stream", s["n"] > 20 and s["name"] == "Weber River" and s["flow"] == 1, f"{s['len']:.0f} m, {s['n']} points")
+            i = s["n"] // 3
+            q = ground(*s["pts"][i])
+            print("SKIP ground against the USGS point service (it did not answer)") if q is None else check("ground agrees with the USGS point service within 0.3 m", abs(q - s["z"][i]) < 0.3, f"{s['z'][i]:.2f} / {q:.2f} m")
+            check("ground source has cell size and survey date", s["source"]["res"] <= 10 and s["source"]["from"], json.dumps(s["source"]))
+            check("FEMA levels near the section, in NAVD88", s["fema"]["near"] and s["fema"]["near"][0]["datum"] == "NAVD88", "; ".join(f"{f['letter']} {f['level'] / 0.3048:.1f} ft {f['d']:.0f} m {f['where']}" for f in s["fema"]["near"]))
+            given = [v["level"] for v in s["levels"] if v["verdict"] == 0]
+            check("given levels never fall", all(a <= c for a, c in zip(given, given[1:])), str([round(v / 0.3048, 1) for v in given]))
+            ok = page.evaluate("""() => { const m = window.__nfm.map, d = document.querySelector('#dock').getBoundingClientRect(), c = m.getCanvas().getBoundingClientRect(), s = window.__nfmSection.section.cur;
+                return [s.a, s.b].every((p) => { const q = m.project(p); return q.y + c.top < d.top && q.x + c.left > 340; }); }""")
+            check("both ends of the line are in view beside the panels", ok)
+            # pointing at the profile shows the place on the map, and the other way round
+            box = page.locator(".xs-chart > svg").bounding_box()
+            page.mouse.move(box["x"] + box["width"] * 0.5, box["y"] + 60)
+            page.wait_for_timeout(300)
+            dot = page.evaluate("window.__nfm.map.getSource('xs-dot').serialize().data.geometry?.coordinates")
+            check("pointing at the profile marks the map", dot and "Station" in page.inner_text(".xs-at"), page.inner_text(".xs-at"))
+            mid = page.evaluate("""() => { const m = window.__nfm.map, c = m.getCanvas().getBoundingClientRect(), s = window.__nfmSection.section.cur, q = m.project(s.pts[Math.floor(s.pts.length * 0.4)]); return [q.x + c.left, q.y + c.top]; }""")
+            page.mouse.move(*mid)
+            page.wait_for_timeout(300)
+            check("pointing at the line marks the profile", abs((cur(page, "s.point") or -99) - s["n"] * 0.4) < s["n"] * 0.08, f"{cur(page, 's.point')} of {s['n']}")
+            page.screenshot(path=os.path.join(OUT, "section-wide.png"))
+            # name, second section drawn from the right bank to the left, list
+            page.fill("#xs-name", "Bridge site A")
+            page.evaluate("document.activeElement.blur()")
+            ends = [[q + d * (2 if k else 1) * 0 for k, q in enumerate(e)] for e, d in ((s["pts"][-1], 0), (s["pts"][0], 0))]
+            page.evaluate("window.__nfm.map.panBy([-160, 0], {duration: 0})")
+            tiles(page)
+            pts = page.evaluate("""(e) => { const m = window.__nfm.map, c = m.getCanvas().getBoundingClientRect(); return e.map((p) => { const q = m.project(p); return [q.x + c.left, q.y + c.top]; }); }""", ends)
+            page.click("[data-new]")
+            for x, y in pts:  # 70 px beside the first section, right bank first
+                page.mouse.click(x + 40, y - 12)
+                page.wait_for_timeout(400)
+            settled(page)
+            t = cur(page, "{ a: s.a, b: s.b, flow: s.flow, n: window.__nfmSection.section.list.length, name: s.name }")
+            near = lambda u, v: abs(u[0] - v[0]) + abs(u[1] - v[1])
+            check("a line drawn from right to left is turned to look downstream", t["n"] == 2 and t["flow"] == 1 and near(t["a"], s["pts"][0]) < near(t["a"], s["pts"][-1]), json.dumps({k: t[k] for k in ("n", "flow", "name")}))
+            page.click("[data-flip]")
+            settled(page)
+            check("flip says which way one looks", "upstream" in page.inner_text(".xs-facing").lower())
+            page.click("[data-flip]")
+            settled(page)
+            # drag one end
+            before = cur(page, "s.st.at(-1)")
+            h = page.locator(".xs-end").first.bounding_box()
+            page.mouse.move(h["x"] + 11, h["y"] + 11)
+            page.mouse.down()
+            page.mouse.move(h["x"] + 11, h["y"] - 40, steps=6)
+            page.mouse.up()
+            settled(page)
+            check("dragging an end measures again", abs(cur(page, "s.st.at(-1)") - before) > 5, f"{before:.0f} -> {cur(page, 's.st.at(-1)'):.0f} m")
+            page.screenshot(path=os.path.join(OUT, "section-two.png"))
+            # files
+            page.click(".xs-tabs [data-id]:first-child")
+            settled(page)
+            for kind in ("csv", "svg", "png", "dxfp", "dxf", "ras"):
+                page.click("[data-files]")
+                with page.expect_download(timeout=60000) as d:
+                    page.click(f"[data-get={kind}]")
+                d.value.save_as(os.path.join(OUT, d.value.suggested_filename))
+                check(f"download {kind}", os.path.getsize(os.path.join(OUT, d.value.suggested_filename)) > 500, d.value.suggested_filename)
+            with open(os.path.join(OUT, "expected.json"), "w") as f:
+                json.dump(page.evaluate("window.__nfmSection.section.list.map((s) => ({ name: s.name, st: s.st, z: s.z, pts: s.pts, mask: s.mask, flow: s.flow, levels: s.levels, fema: s.fema.near }))"), f)
+            # units, theme, link
+            page.click("[data-unit]")
+            check("metric switch", " m " in page.inner_text(".dock-body") + " " and "Level, m" in page.inner_text(".xs-ours"))
+            page.click("[data-unit]")
+            page.click("#btn-theme"); page.click("#btn-theme")
+            page.wait_for_timeout(2500)
+            check("lines stay on the map after a change of theme", page.evaluate("window.__nfm.map.queryRenderedFeatures({layers: ['xs']}).length") > 0)
+            page.screenshot(path=os.path.join(OUT, "section-dark.png"))
+            link = page.evaluate("location.hash")
+            check("no page errors (wide)", not page.errors, "; ".join(page.errors[:2]))
+            page.context.close()
+            page = visit(link)
+            settled(page)
+            check("a link brings the sections back", [q for q in page.evaluate("window.__nfmSection.section.list.map((s) => s.name)")] == ["Bridge site A", "Weber River"], link[:120])
+            check("no page errors (link)", not page.errors, "; ".join(page.errors[:2]))
+            page.context.close()
+
+        if want("ras"):
+            # three sections of one river, one of them long enough to need thinning
+            page = visit(MORGAN)
+            for left, right in (([-111.6935, 41.0375], [-111.6700, 41.0530]), ([-111.7085, 41.0520], [-111.7068, 41.0565]), ([-111.7030, 41.0480], [-111.7010, 41.0535])):
+                page.evaluate("([a, b]) => { window.__nfmSection.addLine(a, b); }", [left, right])
+                settled(page)
+            check("three sections know the direction of flow", page.evaluate("window.__nfmSection.section.list.every((s) => s.flow === 1)"), str(page.evaluate("window.__nfmSection.section.list.map((s) => [s.name, s.st.length])")))
+            page.click("[data-files]")
+            with page.expect_download(timeout=60000) as d:
+                page.click("[data-get=ras]")
+            os.makedirs(os.path.join(OUT, "ras3"), exist_ok=True)
+            d.value.save_as(os.path.join(OUT, "ras3", d.value.suggested_filename))
+            with open(os.path.join(OUT, "ras3", "expected.json"), "w") as f:
+                json.dump(page.evaluate("window.__nfmSection.section.list.map((s) => ({ name: s.name, st: s.st, z: s.z, pts: s.pts, river: s.river }))"), f)
+            page.screenshot(path=os.path.join(OUT, "section-three.png"))
+            check("no page errors (three sections)", not page.errors, "; ".join(page.errors[:2]))
+            page.context.close()
+
+        if want("pit"):
+            page = visit(PIT)
+            settled(page)
+            low = cur(page, "s.low.filter(Boolean).length / s.low.length")
+            check("the gravel pit at Uintah is marked", low > 0.2, f"{low:.0%} of the line")
+            check("the panel explains it", "Gravel pits" in page.inner_text(".xs-side"))
+            page.screenshot(path=os.path.join(OUT, "section-pit.png"))
+            check("no page errors (pit)", not page.errors, "; ".join(page.errors[:2]))
+            page.context.close()
+
+        for name, w, h in (("tablet", 1000, 700), ("phone", 390, 844)):
+            if want(name):
+                page = visit(MORGAN, w, h, True)
+                click_weber(page)
+                settled(page)
+                fits(page, name, w)
+                page.screenshot(path=os.path.join(OUT, f"section-{name}.png"))
+                if name == "phone":
+                    check("phone: the legend is out of the way", not page.is_visible("#mini-legend"))
+                    page.evaluate("document.querySelector('.dock-body').scrollTo(0, 330)")
+                    page.wait_for_timeout(300)
+                    page.screenshot(path=os.path.join(OUT, "section-phone-table.png"))
+                    check("phone: the table fits", page.evaluate("[...document.querySelectorAll('.xs-side *')].every((e) => e.getBoundingClientRect().right <= innerWidth + 1)"))
+                check(f"no page errors ({name})", not page.errors, "; ".join(page.errors[:2]))
+                page.context.close()
+
+        if want("failures"):
+            page = visit(MORGAN)
+            page.blocked = ["3DEPElevation", "hazards.fema.gov"]
+            click_weber(page)
+            settled(page, "failed")
+            page.wait_for_timeout(2500)
+            text = page.inner_text("#dock")
+            check("USGS down: said so, coarse preview, no levels, no files", "did not answer" in text and cur(page, "s.rough") and "our estimate: about" not in text and page.is_disabled("[data-files]") and "dry" not in page.inner_text(".xs-chart"))
+            page.screenshot(path=os.path.join(OUT, "section-usgs-down.png"))
+            page.blocked = ["hazards.fema.gov"]
+            page.click("[data-again]")
+            page.wait_for_function("window.__nfmSection.section.cur?.state === 'ready' && window.__nfmSection.section.cur.fema", timeout=200000)
+            page.wait_for_timeout(500)
+            check("try again works; FEMA down: said so", "FEMA’s map service did not answer" in page.inner_text("#dock"))
+            page.context.close()
+
+        if want("keyboard"):
+            page = visit(MORGAN)
+            at = stream(page, "Weber River")
+            page.evaluate("""(p) => { const m = window.__nfm.map, c = m.getCanvas().getBoundingClientRect(); m.jumpTo({center: m.unproject([p.x - c.left, p.y - c.top])}); }""", at)
+            tiles(page)
+            page.focus("#btn-section")
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(300)
+            page.keyboard.press("Enter")
+            settled(page)
+            page.focus(".xs-chart > svg")
+            page.keyboard.press("ArrowRight")
+            check("keyboard only: section made and read", cur(page, "s.name") == "Weber River" and "Station" in page.inner_text(".xs-at"), page.inner_text(".xs-at"))
+            check("no page errors (keyboard)", not page.errors, "; ".join(page.errors[:2]))
+            page.context.close()
         b.close()
 finally:
     srv.terminate()

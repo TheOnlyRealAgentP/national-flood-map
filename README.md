@@ -26,6 +26,39 @@ statistics.
 - The large files are served from a Hugging Face dataset, which supports the HTTP range
   requests PMTiles needs.
 
+## Cross sections
+
+*Section* in the top bar, then a click on a stream (for a line at right angles) or on two points.
+Sections can be named, moved by their ends, turned round, kept, and shared in the link.
+
+| Part | Where | What |
+|---|---|---|
+| Rules and projections | `core/` (Rust, no dependencies), built to `lib/nfm_core.wasm` | stations, flooded widths, estimated levels, pits, thinning, state plane and UTM |
+| Data | `section-data.js` | ground from USGS 3DEP, flood bit masks, FEMA levels from the NFHL, state plane zone |
+| Tool | `section.js` | map, panel, profile |
+| Files | `section-export.js` | CSV, SVG, PNG, DXF (plan and profile), HEC-RAS package |
+
+What is shown, surest first: the flooded widths; FEMA's 1% level at FEMA's own cross sections nearby;
+our estimate of the level. This map has no depths, so the estimate comes from the ground at the two
+edges of a flood. It is withheld when the banks differ by more than 2 ft, when much of the wet ground is
+higher, when the flood fills a pit, or when a larger flood would come out lower than a smaller one.
+Checks against FEMA are in `PLAN.md`.
+
+HEC-RAS 7.0.1 has read the `.RASImport.sdf` file (2026-12-31; every point within 0.01 ft). The CSV table
+follows the columns in the HEC-RAS User's Manual and has not been tried in the program.
+
+```
+cd core && cargo test
+cargo build --release --target wasm32-unknown-unknown
+cp target/wasm32-unknown-unknown/release/nfm_core.wasm ../lib/
+python build/spcs.py cb_2023_us_county_5m.shp     # data/spcs83.json, state plane zones
+python tests/section_check.py --out DIR           # browser, live services
+python tests/export_check.py DIR                  # the files, read by ezdxf and PROJ
+python tests/ras_check.py DIR/ras3/expected.json test.g01   # after an import into HEC-RAS
+```
+
+Open a local copy with `?hosted` to use the published tiles instead of `dist/`.
+
 ## Rebuilding the data
 
 The `build/` scripts read the outputs of the FIMserv flood-mapping project (paths in
@@ -48,7 +81,8 @@ python build/serve.py                                  # local preview with rang
 ## Credits
 
 NOAA Office of Water Prediction (HAND, National Water Model), CIROH,
-[FIMserv](https://github.com/sdmlua/FIMserv), USGS (WBD, NHDPlus V2, The National Map),
+[FIMserv](https://github.com/sdmlua/FIMserv), USGS (WBD, NHDPlus V2, The National Map, 3D Elevation Program), FEMA (National Flood Hazard
+Layer), US Census Bureau (county boundaries for the state plane zones),
 OpenStreetMap contributors and OpenFreeMap.
 
 ## License
