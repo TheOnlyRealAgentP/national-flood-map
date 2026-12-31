@@ -14,6 +14,9 @@ const CONFIG = {
   // big files: Hugging Face dataset (resolve/main serves range requests with CORS)
   dataBase: LOCAL ? new URL('dist/', location.href).href
                   : 'https://huggingface.co/datasets/TheOnlyRealAgentP/national-flood-map-data/resolve/main/',
+  // stage of each reach at each flood, one small file per watershed (build/stages.py)
+  stages: ['localhost', '127.0.0.1'].includes(location.hostname) ? new URL('dist/stages/', location.href).href
+    : 'https://huggingface.co/datasets/TheOnlyRealAgentP/national-flood-map-data/resolve/main/stages/',
   hfPage: 'https://huggingface.co/datasets/TheOnlyRealAgentP/national-flood-map-data',
   site: new URL('./', location.href).href,
 };
@@ -71,6 +74,9 @@ const state = {
   selectedHuc: null,
   selectedReach: null,
   highlightName: null,
+  unit: 'ft',                 // ft: US units | m: metric
+  flowCheck: true,            // mark streams whose flow does not fit a gauge
+  redraw: null,               // draws the open details panel again
 };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -81,6 +87,15 @@ const store = {
 };
 const fmt = (n, d = 0) => n == null || Number.isNaN(n) ? '–' : Number(n).toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: d });
 const fmtSig = (n) => n == null || Number.isNaN(n) ? '–' : n === 0 ? '0' : (Math.abs(n) >= 100 ? fmt(n, 0) : Math.abs(n) >= 10 ? fmt(n, 1) : fmt(n, 2));
+// One unit setting for the whole page, US units first. Data are metric; these turn them into text.
+const CFS = 35.3147;
+const isUS = () => state.unit !== 'm';
+const flowUnit = () => (isUS() ? 'ft³/s' : 'm³/s'), flowIn = (cms) => (cms == null ? null : isUS() ? cms * CFS : cms);
+const areaUnit = () => (isUS() ? 'mi²' : 'km²'), areaIn = (km2) => (km2 == null ? null : isUS() ? km2 * 0.386102 : km2);
+const lengthUnit = () => (isUS() ? 'mi' : 'km'), lengthIn = (km) => (km == null ? null : isUS() ? km * 0.621371 : km);
+const uFlow = (cms) => (cms == null ? '–' : `${isUS() ? fmt(cms * CFS, cms * CFS < 10 ? 1 : 0) : fmtSig(cms)} ${flowUnit()}`);
+const uArea = (km2, d = 0) => (km2 == null ? '–' : `${fmt(areaIn(km2), d)} ${areaUnit()}`);
+const uLength = (km, d = 0) => (km == null ? '–' : `${fmt(lengthIn(km), d)} ${lengthUnit()}`);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const norm = (s) => s.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').trim();
 
@@ -310,6 +325,7 @@ function buildStyle() {
         filter: ['==', ['get', 'n'], state.highlightName || '\u0000'],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: { 'line-color': p.hilite, 'line-width': sw(2.5) } },
+      ...(window.nfmFlowLayers?.() ?? []),
       { id: 'streams-sel', type: 'line', source: 'streams', 'source-layer': 'streams',
         filter: ['==', ['get', 'id'], state.selectedReach ? state.selectedReach.id : -1],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
@@ -362,7 +378,7 @@ function buildStyle() {
 }
 
 /* ------------------------------------------------------------------ map */
-let map;
+let map, scaleBar;
 function initMap() {
   rebuildLut();
   map = new maplibregl.Map({
@@ -375,11 +391,12 @@ function initMap() {
     preserveDrawingBuffer: true,
   });
   map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
-  map.addControl(new maplibregl.ScaleControl({ unit: 'imperial' }), 'bottom-right');
-  map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-right');
+  scaleBar = new maplibregl.ScaleControl({ unit: isUS() ? 'imperial' : 'metric' });
+  map.addControl(scaleBar, 'bottom-right');
   map.addControl(new maplibregl.GeolocateControl({ fitBoundsOptions: { maxZoom: 11 } }), 'top-right');
 
   window.nfmReady?.();
+  window.nfmFlowsReady?.();
 
   // thin loading bar while tiles are in flight (shown only if loading lasts > 250 ms)
   let loadT = null;
@@ -413,7 +430,7 @@ function initMap() {
     map.getCanvas().style.cursor = reach || huc ? 'pointer' : '';
     if (document.body.classList.contains('on-section')) hoverPopup.remove(); // the profile says more
     else if (reach) {
-      hoverPopup.setLngLat(e.lngLat).setHTML(`<strong>${esc(reach.properties.n || 'Unnamed reach')}</strong><br>100-yr ${fmtSig(reach.properties.q100)} m³/s`).addTo(map);
+      hoverPopup.setLngLat(e.lngLat).setHTML(`<strong>${esc(reach.properties.n || 'Unnamed reach')}</strong><br>100-year flow ${uFlow(reach.properties.q100)}`).addTo(map);
     } else if (huc && map.getZoom() < 9) {
       const c = BY_HUC.get(h);
       const f = huc.properties.f;
@@ -432,7 +449,7 @@ function initMap() {
     const at = await floodAt(e.lngLat);
     if (at && at.periods.length) {
       clickPopup.setLngLat(e.lngLat).setHTML(`<strong>Floods at the ${at.periods.map((p) => p + '-').join(', ').replace(/-$/, '')}-year flood${at.periods.length > 1 ? 's' : ''}</strong>`
-        + (at.z < 14 ? `<br><span class="sub">Zoomed out: somewhere in this ${fmt(at.cell)} m cell. Zoom in for the exact spot.</span>` : '')).addTo(map);
+        + (at.z < 14 ? `<br><span class="sub">Zoomed out: somewhere in this ${isUS() ? `${fmt(at.cell / 0.3048)} ft` : `${fmt(at.cell)} m`} cell. Zoom in for the exact spot.</span>` : '')).addTo(map);
     } else clickPopup.remove();
   });
   map.on('error', (e) => {
@@ -576,6 +593,18 @@ function togglePlay() {
   playTimer = setInterval(step, 1600);
 }
 
+/** The one place where units change. */
+function setUnits(u) {
+  state.unit = u; store.set('unit', u);
+  $('#btn-units').textContent = u === 'm' ? 'm' : 'ft';
+  $('#btn-units').title = `Units: ${u === 'm' ? 'metric' : 'US'}. Click for ${u === 'm' ? 'US units' : 'metric'}.`;
+  scaleBar?.setUnit(isUS() ? 'imperial' : 'metric');
+  if (!$('#panel-right').hidden) state.redraw?.();
+  if ($('#dlg-stats').open) openStats();
+  if (STATS) fillAbout();
+  window.nfmUnits?.();
+}
+
 function setSeg(attr, val) {
   $$(`[data-${attr}]`).forEach((b) => b.setAttribute('aria-checked', String(b.dataset[attr] === val)));
 }
@@ -596,11 +625,14 @@ function bindControls() {
   });
   const layerToggle = (id, key) => $(id).addEventListener('change', (e) => {
     state[key] = e.target.checked; saveState(); restyle();
+    if (key === 'flowCheck') { $('#flow-legend').hidden = !state.flowCheck; markFlows(); }
     if (key === 'coverage') { $('#coverage-legend').hidden = !state.coverage; renderShareLegend(); renderMiniLegend(); }
   });
   layerToggle('#lyr-streams', 'streams');
   layerToggle('#lyr-huc8', 'huc8');
   layerToggle('#lyr-coverage', 'coverage');
+  layerToggle('#lyr-flow', 'flowCheck');
+  $('#btn-units').addEventListener('click', () => setUnits(isUS() ? 'm' : 'ft'));
   $('#lyr-terrain').addEventListener('change', (e) => {
     state.terrain = e.target.checked; saveState(); applyTerrain(true);
   });
@@ -658,7 +690,7 @@ function applyTheme() {
 function saveState() {
   store.set('state', { mode: state.mode, enabled: [...state.enabled], single: state.single, opacity: state.opacity,
     base: state.base, proj: state.proj, theme: state.theme, streams: state.streams, huc8: state.huc8, coverage: state.coverage,
-    terrain: state.terrain, leftCollapsed: state.leftCollapsed });
+    terrain: state.terrain, leftCollapsed: state.leftCollapsed, flowCheck: state.flowCheck });
 }
 function loadState() {
   const s = store.get('state', null);
@@ -670,6 +702,8 @@ function syncControls() {
   $('#opacity').value = state.opacity;
   $('#lyr-streams').checked = state.streams; $('#lyr-huc8').checked = state.huc8; $('#lyr-coverage').checked = state.coverage;
   $('#lyr-terrain').checked = state.terrain;
+  $('#lyr-flow').checked = state.flowCheck; $('#flow-legend').hidden = !state.flowCheck;
+  setUnits(store.get('unit', 'ft') === 'm' ? 'm' : 'ft');
   $('#coverage-legend').hidden = !state.coverage;
   if (state.leftCollapsed && innerWidth > 760) setLeftCollapsed(true);
   if (innerWidth <= 760) $('#mini-legend').hidden = false; // phones: the panel is a closed bottom sheet
@@ -732,7 +766,7 @@ function openDetails(html) {
 }
 function closeDetails() {
   $('#panel-right').hidden = true;
-  state.selectedHuc = null; state.selectedReach = null;
+  state.selectedHuc = null; state.selectedReach = null; state.redraw = null;
   setHashParam('huc', null);
   if (map) { map.setFilter('huc8-sel', ['==', ['get', 'h'], '']); map.setFilter('streams-sel', ['==', ['get', 'id'], -1]); }
 }
@@ -756,6 +790,7 @@ async function selectHuc(h, opts = {}) {
       if (f) map.fitBounds(bboxOf(f.geometry), { padding: 60, maxZoom: 10 });
     }
   }
+  state.redraw = () => selectHuc(h, { fly: false });
   openDetails(hucHtml(c));
   bindChartTips($('#details'));
   $('#details [data-meta]')?.addEventListener('click', () => downloadBlob(`${h}_metadata.json`, JSON.stringify(hucMetadata(c), null, 2), 'application/json'));
@@ -774,7 +809,7 @@ function hucHtml(c) {
   const head = `<div class="kicker">Watershed · HUC8 ${c.h}</div><h2>${esc(c.n)}</h2>
     <p class="subtitle">${esc([c.h6, c.h4, c.h2].filter(Boolean).join(' · '))}</p>
     <span class="badge"><span class="dot" style="background:${st.color}"></span>${st.label}</span>`;
-  const kvBase = [['States', c.st], ['Area', `${fmt(c.a)} km²`]];
+  const kvBase = [['States', c.st], ['Area', uArea(c.a)]];
   if (c.s !== 'mapped') {
     const why = {
       dry: 'This watershed was run, but no return-period discharge was available for its reaches (the CIROH flows cover the lower 48 only), so no flood extent was produced.',
@@ -784,7 +819,7 @@ function hucHtml(c) {
     return head + kv([...kvBase, ...(c.m ? [['Method', c.m], ['HAND release', c.hv]] : [])]) + `<p class="msg">${why}</p>`;
   }
   const periods = c.p;
-  const bars = periods.map((p) => ({ k: `${p}-yr`, v: c.w[String(p)] ?? 0, tip: `${p}-year: ${fmt(c.w[String(p)], 1)} km²` }));
+  const bars = periods.map((p) => ({ k: `${p}-yr`, v: areaIn(c.w[String(p)] ?? 0), tip: `${p}-year: ${uArea(c.w[String(p)], 1)}` }));
   const covTxt = c.cov == null ? '' : `${fmt(c.cov, 1)}% of reaches`;
   const rows = [
     ...kvBase,
@@ -793,15 +828,15 @@ function hucHtml(c) {
     ...(c.cov != null ? [['CIROH coverage', covTxt]] : []),
     ['HAND release', c.hv || '–'],
     ['Mapped on', c.d || '–'],
-    ['Reaches', fmt(c.r)], ['Stream length', `${fmt(c.km)} km`], ['Named reaches', fmt(c.nm)], ['USGS gages', fmt(c.g)],
+    ['Reaches', fmt(c.r)], ['Stream length', uLength(c.km)], ['Named reaches', fmt(c.nm)], ['USGS gauges', fmt(c.g)],
     ...(c.nb ? [['Nesting breaks', `${fmt(c.nb)} px <span class="sub" title="Pixels wet at a shorter return period but dry at a longer one">?</span>`]] : []),
   ];
   const base = CONFIG.dataBase;
   const anyWet = Object.values(c.w || {}).some((v) => v > 0);
   return head + kv(rows)
-    + (anyWet ? `<div class="section-title">Flooded area by return period</div>` + barChart(bars, 'km²')
+    + (anyWet ? `<div class="section-title">Flooded area by return period</div>` + barChart(bars, areaUnit())
       : '<p class="msg">The model found no flooding beyond the channel at any return period here (a small coastal watershed).</p>')
-    + table(['Return period', 'Annual chance', 'Flooded km²'], periods.map((p) => [`${p}-year`, CHANCE[p], fmt(c.w[String(p)], 2)]))
+    + table(['Return period', 'Annual chance', `Flooded, ${areaUnit()}`], periods.map((p) => [`${p}-year`, CHANCE[p], fmt(areaIn(c.w[String(p)]), 2)]))
     + `<div class="section-title" id="downloads">Downloads</div>
       <div class="downloads">
         ${anyWet ? `<a href="${base}cogs/${c.h}.tif" download>Flood extent GeoTIFF<small>bit mask, all periods</small></a>` : ''}
@@ -828,61 +863,46 @@ function hucMetadata(c) {
   };
 }
 
-// USGS peak-flow statistics at gauges (data/gauges.json, build/gauges.py), read when first needed
-let gaugesPromise = null;
-async function gaugeOn(p) {
-  if (!p.g) return null;
-  gaugesPromise ??= loadJSON('data/gauges.json').then((d) => new Map(d.rows.map((r) => [r[0], Object.fromEntries(d.cols.map((c, i) => [c, r[i]]))])))
-    .catch((e) => { gaugesPromise = null; throw e; });
-  return (await gaugesPromise).get(String(p.g)) || null;
-}
-
 function selectReach(f) {
   const p = f.properties;
   state.selectedReach = p; state.selectedHuc = p.h;
   map.setFilter('streams-sel', ['==', ['get', 'id'], p.id]);
   map.setFilter('huc8-sel', ['==', ['get', 'h'], p.h]);
-  showReach(p, undefined);
-  gaugeOn(p).then((g) => { if (g && state.selectedReach === p) showReach(p, g); })
-    .catch(() => { if (state.selectedReach === p) showReach(p, null); });
+  showReach(p);
+  const again = () => { if (state.selectedReach === p) showReach(p); };
+  if (!FLOW.byReach) loadFlows().then(again, again);
 }
 
-// gauge: undefined = none known (yet), null = could not be read
-function showReach(p, gauge) {
-  const us = store.get('unit', 'ft') === 'ft', k = us ? 35.3147 : 1, u = us ? 'ft³/s' : 'm³/s', c = BY_HUC.get(p.h);
-  const len = (km) => (us ? `${fmt(km * 0.621371, 2)} mi` : `${fmt(km, 2)} km`), area = (km2) => (us ? `${fmt(km2 * 0.386102, km2 < 26 ? 1 : 0)} mi²` : `${fmt(km2, 0)} km²`);
-  const wet = (km2) => (km2 == null ? '–' : us ? fmt(km2 * 247.105, km2 < 0.04 ? 1 : 0) : fmt(km2, 3));
+function showReach(p) {
+  state.redraw = () => showReach(p);
+  const c = BY_HUC.get(p.h), gauge = p.g ? FLOW.byNumber?.get(String(p.g)) : null, check = flowCheck(p.id);
+  const wet = (km2) => (km2 == null ? '–' : isUS() ? fmt(km2 * 247.105, km2 < 0.04 ? 1 : 0) : fmt(km2, 3));
   const periods = PERIODS.filter((t) => p['q' + t] != null);
-  const usgs = (t) => { const v = gauge?.u[PERIODS.indexOf(t)]; return v == null ? null : v / 35.3147 * k; };
-  const pts = periods.map((t) => ({ x: t, y: p['q' + t] * k })), theirs = PERIODS.map((t) => ({ x: t, y: usgs(t) })).filter((q) => q.y != null);
+  const usgs = (t) => { const v = gauge?.u[PERIODS.indexOf(t)]; return v == null ? null : flowIn(v / CFS); };
+  const pts = periods.map((t) => ({ x: t, y: flowIn(p['q' + t]) })), theirs = PERIODS.map((t) => ({ x: t, y: usgs(t) })).filter((q) => q.y != null);
   const site = p.g ? `<a href="https://waterdata.usgs.gov/monitoring-location/USGS-${encodeURIComponent(p.g)}/" target="_blank" rel="noopener">${esc(p.g)}</a>` : null;
   const rows = [
     ['NWM feature ID', String(p.id)],
     ['Watershed', c ? `${c.n} (${p.h})` : p.h],
-    ['Stream order', p.o], ['Length', len(p.L)],
+    ['Stream order', p.o], ['Length', uLength(p.L, 2)],
     ['Slope', p.s != null ? `${fmt(p.s * 100, 2)}%` : null],
-    ['Drainage area', p.da != null ? area(p.da) : null],
+    ['Drainage area', p.da != null ? uArea(p.da, p.da < 26 ? 1 : 0) : null],
     ['Lake reach', p.lk ? 'yes' : null],
   ];
-  const both = periods.includes(100) && usgs(100) != null ? p.q100 * k / usgs(100) : null;
-  const verdict = both == null ? '' : both > 0.8 && both < 1.25 ? 'close to the gauge’s' : both < 1 ? `only ${fmt(both * 100)}% of the gauge’s` : `${fmt(both, 1)} times the gauge’s`;
   openDetails(`<div class="kicker">Stream reach</div><h2>${esc(p.n || 'Unnamed reach')}</h2>
     <p class="subtitle">${c ? esc(c.m) + ' method' : ''}</p>`
     + kv(rows) + (site ? `<dl class="kv"><dt>USGS gauge</dt><dd>${site}</dd></dl>` : '')
-    + `<div class="section-title">Peak flow by return period</div>` + lineChart(pts, u, theirs)
-    + (both == null ? '' : `<p class="${both < 0.5 || both > 2 ? 'xs-box warn' : 'note'}">The map’s 100-year flow is ${verdict}${both < 0.5 || both > 2 ? '. The flooded area here is probably ' + (both < 1 ? 'too small' : 'too large') + '.' : '.'}</p>`)
-    + table(['Return period', `Map, ${u}`, ...(theirs.length ? [`USGS, ${u}`] : []), `Flooded, ${us ? 'acres' : 'km²'}`],
-      PERIODS.filter((t) => p['q' + t] != null || usgs(t) != null).map((t) => [`${t}-year`, p['q' + t] == null ? '–' : fmtSig(p['q' + t] * k), ...(theirs.length ? [usgs(t) == null ? '–' : fmtSig(usgs(t))] : []), wet(p['a' + t])]))
-    + (theirs.length ? `<p class="note">USGS: ${esc(gauge.n)}${gauge.yr ? `, ${fmt(gauge.yr)} years of record` : ''}${gauge.reg ? ', regulated' : ''}. Peak-flow statistics from the USGS StreamStats gage service.${gauge.fit === false ? ' <strong>The gauge drains a clearly different area than this reach, so the two may not be the same stream.</strong>' : ''} <a href="validation.html">How good is this map?</a></p>` : '')
-    + (gauge === null ? '<p class="note">The gauge comparison could not be read.</p>' : '')
+    + `<div class="section-title">Peak flow by return period</div>` + lineChart(pts, flowUnit(), theirs)
+    + table(['Return period', `Map, ${flowUnit()}`, ...(theirs.length ? [`USGS, ${flowUnit()}`] : []), `Flooded, ${isUS() ? 'acres' : 'km²'}`],
+      PERIODS.filter((t) => p['q' + t] != null || usgs(t) != null).map((t) => [`${t}-year`, p['q' + t] == null ? '–' : fmtSig(flowIn(p['q' + t])), ...(theirs.length ? [usgs(t) == null ? '–' : fmtSig(usgs(t))] : []), wet(p['a' + t])]))
+    + `<div class="section-title">Is this flow right?</div><p class="${check && check.fit !== 'ok' ? 'xs-box warn' : 'note'}" data-flow>${esc(flowText(p.id, p.g))} <a href="validation.html">How good is this map?</a></p>`
+    + (theirs.length ? `<p class="note">USGS: peak-flow statistics from the StreamStats gage service${gauge.reg ? '; flows here are regulated' : ''}.</p>` : '')
     + `<p class="note">Flooded area is counted inside this reach's own NWM catchment.</p>
       <div class="actions-row"><button class="btn" data-goto-huc>Open watershed</button>
-      ${p.n ? `<button class="btn" data-hl-name>Highlight “${esc(p.n)}”</button>` : ''}
-      <button class="btn" data-reach-unit>Show in ${us ? 'metric' : 'US units'}</button></div>`);
+      ${p.n ? `<button class="btn" data-hl-name>Highlight “${esc(p.n)}”</button>` : ''}</div>`);
   bindChartTips($('#details'));
   $('#details [data-goto-huc]').addEventListener('click', () => selectHuc(p.h));
   $('#details [data-hl-name]')?.addEventListener('click', () => highlightName(p.n));
-  $('#details [data-reach-unit]').addEventListener('click', () => { store.set('unit', us ? 'm' : 'ft'); if (window.__nfmSection) window.__nfmSection.section.unit = us ? 'm' : 'ft'; showReach(p, gauge); });
 }
 
 function highlightName(name) {
@@ -1038,7 +1058,7 @@ async function runSearch(q) {
     if (it.kind === 'river') {
       const [name, o, km, , hucs2] = it.r;
       const c = BY_HUC.get(hucs2[0]);
-      return `<button class="res" role="option" data-i="${idx}"><span class="t">${esc(name)}</span><span class="m">order ${o} · ${fmt(km)} km · ${esc(c ? c.n : hucs2[0])}${hucs2.length > 1 ? ` +${hucs2.length - 1}` : ''}</span></button>`;
+      return `<button class="res" role="option" data-i="${idx}"><span class="t">${esc(name)}</span><span class="m">order ${o} · ${uLength(km)} · ${esc(c ? c.n : hucs2[0])}${hucs2.length > 1 ? ` +${hucs2.length - 1}` : ''}</span></button>`;
     }
     return `<button class="res" role="option" data-i="${idx}"><span class="t">Reach ${esc(it.id)}</span><span class="m">NWM feature ID</span></button>`;
   };
@@ -1108,16 +1128,16 @@ function openStats() {
   const cov = s.coverage;
   const tiles = [
     [fmt(cov.conus_mapped), `of ${fmt(cov.conus_huc8)} lower-48 watersheds mapped`],
-    [fmt(s.network.km), 'km of stream with flood maps'],
+    [fmt(lengthIn(s.network.km)), `${isUS() ? 'miles' : 'km'} of stream with flood maps`],
     [fmt(s.network.unique_reaches), 'NWM reaches'],
-    [fmt(s.flooded_km2['100']), 'km² flooded at 100-year'],
-    [fmt(s.network.gaged), 'reaches with a USGS gage'],
+    [fmt(areaIn(s.flooded_km2['100'])), `${areaUnit()} flooded at 100-year`],
+    [fmt(s.network.gaged), 'reaches with a USGS gauge'],
   ];
   const bars = PERIODS.filter((p) => s.flooded_km2[String(p)] > 0).map((p) => ({
-    k: `${p}-yr`, v: s.flooded_km2[String(p)], tip: `${p}-year: ${fmt(s.flooded_km2[String(p)])} km² in ${fmt(s.periods[String(p)].hucs)} watersheds` }));
+    k: `${p}-yr`, v: areaIn(s.flooded_km2[String(p)]), tip: `${p}-year: ${uArea(s.flooded_km2[String(p)])} in ${fmt(s.periods[String(p)].hucs)} watersheds` }));
   const body = `<div class="tiles">${tiles.map(([v, k]) => `<div class="tile"><div class="v">${v}</div><div class="k">${k}</div></div>`).join('')}</div>
     <div class="grid2">
-      <div><div class="section-title">Total flooded area by return period</div>${barChart(bars, 'km²')}
+      <div><div class="section-title">Total flooded area by return period</div>${barChart(bars, areaUnit())}
         <p class="note">500-year covers only the ${fmt(s.periods['500'].hucs)} LP-III watersheds, so it is not comparable with the other bars.</p></div>
       <div><div class="section-title">How the watersheds were mapped</div>
         ${table(['Method', 'Watersheds'], Object.entries(s.methods).map(([k, v]) => [k, fmt(v)]))}
@@ -1140,22 +1160,22 @@ function openStats() {
   $$('#stats-body [data-tab]').forEach((b) => b.addEventListener('click', () => show(b.dataset.tab)));
   $('#stats-csv').addEventListener('click', downloadStatsCsv);
   show('state');
-  $('#dlg-stats').showModal();
+  if (!$('#dlg-stats').open) $('#dlg-stats').showModal();
 }
 
 function statsRows(k) {
-  const s = STATS;
+  const s = STATS, A = areaUnit(), L = `Stream ${lengthUnit()}`, r1 = (v) => (v == null ? null : Math.round(v * 10) / 10), area = (v) => r1(areaIn(v)), len = (v) => Math.round(lengthIn(v));
   if (k === 'state') return {
-    head: ['State', 'Watersheds', 'Reaches', 'Stream km', '2-yr km²', '100-yr km²'],
-    rows: s.by_state.map((r) => [r.state, r.hucs, r.reaches, r.km, r.flooded_km2['2'], r.flooded_km2['100']]),
+    head: ['State', 'Watersheds', 'Reaches', L, `2-yr ${A}`, `100-yr ${A}`],
+    rows: s.by_state.map((r) => [r.state, r.hucs, r.reaches, len(r.km), area(r.flooded_km2['2']), area(r.flooded_km2['100'])]),
   };
   if (k === 'huc2') return {
-    head: ['Region', 'HUC8s', 'Mapped', 'Reaches', 'Stream km', '100-yr km²'],
-    rows: s.by_huc2.map((r) => [`${r.huc2} ${r.name || ''}`, r.hucs, r.mapped, r.reaches, r.km, r.flooded_km2['100'] ?? null]),
+    head: ['Region', 'HUC8s', 'Mapped', 'Reaches', L, `100-yr ${A}`],
+    rows: s.by_huc2.map((r) => [`${r.huc2} ${r.name || ''}`, r.hucs, r.mapped, r.reaches, len(r.km), area(r.flooded_km2['100'] ?? null)]),
   };
   return {
-    head: ['Stream order', 'Reaches', 'Stream km', 'Median 100-yr m³/s', '2-yr km²', '100-yr km²'],
-    rows: s.by_order.map((r) => [r.order, r.reaches, r.km, r.q100_median, r.flooded_km2['2'], r.flooded_km2['100']]),
+    head: ['Stream order', 'Reaches', L, `Median 100-yr ${flowUnit()}`, `2-yr ${A}`, `100-yr ${A}`],
+    rows: s.by_order.map((r) => [r.order, r.reaches, len(r.km), r1(flowIn(r.q100_median)), area(r.flooded_km2['2']), area(r.flooded_km2['100'])]),
   };
 }
 
@@ -1270,7 +1290,7 @@ function fillAbout() {
   set('n500', fmt(STATS.periods['500'].hucs));
   set('hand', META?.sources?.hand_release || '4.9.9.0');
   set('coverage', `${fmt(cov.conus_mapped)} of the ${fmt(cov.conus_huc8)} watersheds (HUC8) in the lower 48 states have flood extents, ` +
-    `${fmt(STATS.network.km)} km of stream in ${fmt(STATS.network.unique_reaches)} NWM reaches. The remaining lower-48 HUC8s are open water or lie mostly in Canada or Mexico.`);
+    `${uLength(STATS.network.km)} of stream in ${fmt(STATS.network.unique_reaches)} NWM reaches. The remaining lower-48 HUC8s are open water or lie mostly in Canada or Mexico.`);
   set('generated', `Data generated ${STATS.generated}.`);
   $$('[data-fill-href="hf"]').forEach((a) => { a.href = CONFIG.hfPage; });
   $('#citation').textContent = META?.citation || '';

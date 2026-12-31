@@ -28,6 +28,7 @@ function fileMenu(s, button) {
 document.addEventListener('click', () => { const m = $('#xs-menu'); if (m) m.hidden = true; });
 
 async function getFile(kind, s) {
+  await loadFlows().catch(() => {}); // the files say how the flow compares with a gauge
   const name = fileName(s);
   if (kind === 'csv') return downloadBlob(`${name}.csv`, await sectionCsv(s));
   if (kind === 'svg') return downloadBlob(`${name}.svg`, sectionSvgFile(s), 'image/svg+xml');
@@ -55,7 +56,7 @@ async function sectionCsv(s) {
   const plane = await planeZone(s.pts[s.pts.length >> 1]), xy = toPlane(core, plane, s.pts);
   const notes = [`${s.name}. ${siteLine()}`, facingText(s), ...sectionNotes(s), `Easting and northing: ${plane.name} (${plane.crs}). Longitude and latitude are taken as NAD83.`,
     ...(s.fema?.near || []).map((f) => `FEMA section ${f.letter}, ${f.name}: 1% level ${num(f.level, 2)} ${u} ${f.datum}, ${f.where === 'here' ? 'at this line' : `${num(f.d, 0)} ${u} ${f.where || 'away'}`}`),
-    ...floods.map((l) => `${l.p}-year: flooded width ${num(l.total, 0)} ${u}; level: ${levelText(s, l)}${l.verdict === V.GIVEN ? ` (estimated; banks ${num(l.left, 2)} and ${num(l.right, 2)})` : ''}`)];
+    ...ourLevels(s).rows.map((r, i) => `${r.p}-year: flooded width ${num(floods[i].total, 0)} ${u}; our level: ${r.text}${Number.isFinite(r.level) ? ' NAVD88, estimated' : ''}`)];
   const head = [`station_${u}`, `ground_navd88_${u}`, 'longitude', 'latitude', 'easting_ft', 'northing_ft', ...floods.map((l) => `flooded_${l.p}yr`), 'pit_or_hollow'];
   return notes.map((n) => `# ${plain(n)}\n`).join('') + csv(head, s.st.map((v, i) => [(v * k).toFixed(2), Number.isFinite(s.z[i]) ? (s.z[i] * k).toFixed(2) : '', s.pts[i][0].toFixed(7), s.pts[i][1].toFixed(7), xy[i][0].toFixed(2), xy[i][1].toFixed(2),
     ...floods.map((l) => s.mask[i] >> PERIODS.indexOf(l.p) & 1), Number(s.low[i])]));
@@ -65,8 +66,8 @@ async function sectionCsv(s) {
 function wrap(t, n) { const out = ['']; for (const w of t.split(' ')) { if (out.at(-1).length + w.length + 1 > n) out.push(''); out[out.length - 1] += (out.at(-1) ? ' ' : '') + w; } return out; }
 function sectionSvgFile(s) {
   const W = 1100, H = 470, p = profileSvg(s, { W, H, forFile: true }), key = profileKey(s, true);
-  const lines = sectionNotes(s).flatMap((n) => wrap(n, 190)), floods = mappedFloods(s), given = floods.filter((l) => l.verdict === V.GIVEN);
-  if (given.length) lines.unshift(...wrap(`Levels estimated from this map: ${given.map((l) => `${l.p}-year about ${num(l.level)} ${section.unit}`).join(', ')}${given.length < floods.length ? '. For the other floods the edges do not give one.' : '.'}`, 190));
+  const lines = sectionNotes(s).flatMap((n) => wrap(n, 190)), ours = ourLevels(s).rows, given = ours.filter((r) => Number.isFinite(r.level));
+  if (given.length) lines.unshift(...wrap(`Levels estimated from this map: ${given.map((l) => `${l.p}-year about ${num(l.level)} ${section.unit}`).join(', ')}${given.length < ours.length ? '. No level for the other floods.' : '.'}`, 190));
   let x = 54, y = 74; const keys = key.map(([kind, c, t]) => { const w = 34 + t.length * 6.1; if (x + w > W - 20) { x = 54; y += 17; } const o = `<line x1="${x}" x2="${x + 20}" y1="${y - 4}" y2="${y - 4}" stroke="${c}" stroke-width="${kind === 'thick' ? 4 : 1.8}" ${kind === 'dash' ? 'stroke-dasharray="5 3"' : ''}/><text x="${x + 26}" y="${y}">${esc(t)}</text>`; x += w; return o; });
   const top = y + 8, total = top + H + lines.length * 13 + 34;
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -123,7 +124,7 @@ function profileDxf(s) {
   const pts = s.st.map((v, i) => [v * USFT, s.z[i] * USFT]).filter((p) => Number.isFinite(p[1])), ents = [dxfLine('XS_GROUND', pts, true)], low = Math.min(...pts.map((p) => p[1])), size = Math.max(2, pts.at(-1)[0] / 250), floods = mappedFloods(s);
   const labels = [], level = (layer, a, b, h, t) => { ents.push(dxfLine(layer, [[a, h], [b, h]], true)); labels.push([layer, h, t]); };
   for (const f of (s.fema?.near || []).filter((q) => q.datum === 'NAVD88')) level('LEVEL_FEMA_1PCT', 0, pts.at(-1)[0], f.level * USFT, `FEMA 1% ${f.letter} ${(f.level * USFT).toFixed(1)}${f.where === 'here' ? '' : `, ${(f.d * USFT).toFixed(0)} ft ${f.where || 'away'}`}`);
-  for (const l of floods.filter((q) => q.verdict === V.GIVEN)) level('LEVEL_ESTIMATED', s.st[l.first] * USFT, s.st[l.last] * USFT, l.level * USFT, `${l.p}-yr about ${(l.level * USFT).toFixed(1)} EST`);
+  ourLevels(s).rows.forEach((r, i) => { if (Number.isFinite(r.level)) level('LEVEL_ESTIMATED', s.st[floods[i].first] * USFT, s.st[floods[i].last] * USFT, r.level * USFT, `${r.p}-yr about ${(r.level * USFT).toFixed(1)} EST`); });
   // labels right of the profile, at their height but never on top of each other, each with a line to its level
   let y = -Infinity;
   for (const [layer, h, t] of labels.sort((p, q) => p[1] - q[1])) {
@@ -165,6 +166,8 @@ async function rasFiles(all) {
       cuts.push('CROSS-SECTION:', ` STREAM ID: ${name}`, ' REACH ID: Main', ` STATION: ${rs}`, ` NODE NAME: ${plain(r.s.name).replace(/[,:]/g, ' ').slice(0, 40)}`, ' CUT LINE:', ...[pts[0], pts.at(-1)].map((p) => `  ${n(p[0])}, ${n(p[1])}`), ' SURFACE LINE:', ...pts.map((p) => `  ${p.map(n).join(', ')}`), 'END:');
       for (const q of r.keep) table.push([name, 'Main', rs, (r.s.st[q] * plane.k).toFixed(2), (r.s.z[q] * plane.k).toFixed(2)]);
       said.push(`${name}, river station ${rs}: ${plain(r.s.name)}, ${(r.s.st.at(-1) * USFT).toFixed(0)} ft, ${r.keep.length} points${r.error > 0.0005 ? ` of ${r.s.st.length}; largest height error of thinning ${(r.error * USFT).toFixed(2)} ft` : ''}.${r.s.flow ? '' : ' DIRECTION OF FLOW NOT KNOWN: check that left is left looking downstream.'}`,
+        ...(r.s.reach ? [`   Flow check: ${plain(flowText(r.s.reach.id))}`] : []),
+        ...(Number.isFinite(ourLevel(r.s, 100)) ? [`   Our 100-year level: about ${(ourLevel(r.s, 100) * USFT).toFixed(1)} ft NAVD88, estimated`] : []),
         ...(r.s.fema?.near || []).map((f) => `   FEMA 1% level at its section ${f.letter}: ${(f.level * USFT).toFixed(1)} ft ${f.datum}, ${(f.d * USFT).toFixed(0)} ft ${f.where === 'here' ? '(at this line)' : f.where || 'away'}`));
     });
   }

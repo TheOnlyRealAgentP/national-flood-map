@@ -74,9 +74,9 @@ def settled(page, state="ready"):
 
 
 def stream(page, name):
-    """A place on screen where the named stream can be clicked."""
+    """A place on screen where the stream with this name, or this reach number, can be clicked."""
     return page.evaluate("""(name) => { const m = window.__nfm.map, W = innerWidth, box = m.getCanvas().getBoundingClientRect();
-        for (const f of m.queryRenderedFeatures({layers: ['streams']}).filter((f) => f.properties.n === name)) for (const l of f.geometry.type === 'LineString' ? [f.geometry.coordinates] : f.geometry.coordinates) for (let i = 1; i < l.length; i++) {
+        for (const f of m.queryRenderedFeatures({layers: ['streams']}).filter((f) => f.properties.n === name || f.properties.id === name)) for (const l of f.geometry.type === 'LineString' ? [f.geometry.coordinates] : f.geometry.coordinates) for (let i = 1; i < l.length; i++) {
           const s = m.project([(l[i][0] + l[i-1][0]) / 2, (l[i][1] + l[i-1][1]) / 2]);
           const x = s.x + box.left, y = s.y + box.top, el = document.elementFromPoint(x, y);
           if (x > 60 && x < W - 90 && y > 170 && y < innerHeight - 90 && el === m.getCanvas()) return {x, y}; } return null; }""", name)
@@ -123,7 +123,10 @@ try:
             print("SKIP ground against the USGS point service (it did not answer)") if q is None else check("ground agrees with the USGS point service within 0.3 m", abs(q - s["z"][i]) < 0.3, f"{s['z'][i]:.2f} / {q:.2f} m")
             check("ground source has cell size and survey date", s["source"]["res"] <= 10 and s["source"]["from"], json.dumps(s["source"]))
             check("FEMA levels near the section, in NAVD88", s["fema"]["near"] and s["fema"]["near"][0]["datum"] == "NAVD88", "; ".join(f"{f['letter']} {f['level'] / 0.3048:.1f} ft {f['d']:.0f} m {f['where']}" for f in s["fema"]["near"]))
-            given = [v["level"] for v in s["levels"] if v["verdict"] == 0]
+            ours = page.evaluate("(() => { const o = ourLevels(window.__nfmSection.section.cur); return { from: o.from, why: o.why, rows: o.rows.map((r) => [r.p, r.level]) }; })()")
+            given = [v for _, v in ours["rows"] if v is not None and v == v]
+            check("levels come from the model's stages", ours["from"] == "stages" and (ours["why"] or len(given) > 3), json.dumps(ours)[:160])
+            check("the flow check is in the panel", "gauge" in page.inner_text("[data-flow]").lower(), page.inner_text("[data-flow]")[:160])
             check("given levels never fall", all(a <= c for a, c in zip(given, given[1:])), str([round(v / 0.3048, 1) for v in given]))
             ok = page.evaluate("""() => { const m = window.__nfm.map, d = document.querySelector('#dock').getBoundingClientRect(), c = m.getCanvas().getBoundingClientRect(), s = window.__nfmSection.section.cur;
                 return [s.a, s.b].every((p) => { const q = m.project(p); return q.y + c.top < d.top && q.x + c.left > 340; }); }""")
@@ -182,7 +185,7 @@ try:
                 json.dump(page.evaluate("window.__nfmSection.section.list.map((s) => ({ name: s.name, st: s.st, z: s.z, pts: s.pts, mask: s.mask, flow: s.flow, levels: s.levels, fema: s.fema.near }))"), f)
             # units, theme, link
             page.click("[data-unit]")
-            check("metric switch", " m " in page.inner_text(".dock-body") + " " and "Level, m" in page.inner_text(".xs-ours"))
+            check("metric switch", " m " in page.inner_text(".dock-body") + " " and "m NAVD88" in page.inner_text(".xs-side"))
             page.click("[data-unit]")
             page.click("#btn-theme"); page.click("#btn-theme")
             page.wait_for_timeout(2500)
@@ -241,6 +244,35 @@ try:
                 check(f"no page errors ({name})", not page.errors, "; ".join(page.errors[:2]))
                 page.context.close()
 
+        if want("flows"):
+            page = visit("#map=10.4/46.85/-96.80")
+            page.wait_for_function("FLOW.byReach && marked.size > 0", timeout=30000)
+            page.wait_for_timeout(1500)
+            page.screenshot(path=os.path.join(OUT, "flows-map.png"))
+            check("streams with flows that do not fit are marked", page.evaluate("marked.size") > 5, f"{page.evaluate('marked.size')} reaches in view")
+            at = stream(page, 6667867)
+            page.mouse.click(at["x"], at["y"])
+            page.wait_for_timeout(1200)
+            text = page.inner_text("[data-flow]")
+            check("the stream panel names the gauge and the ratio", "05054000" in text and "37%" in text and "too small" in text, text[:200])
+            page.screenshot(path=os.path.join(OUT, "flows-reach.png"))
+            page.click("#btn-units")
+            check("one switch turns the whole page metric", "m³/s" in page.inner_text("#details") and "ft³/s" not in page.inner_text("#details") and page.evaluate("window.__nfmSection.section.unit") == "m")
+            page.click("#btn-units")
+            page.click("#lyr-flow")
+            page.wait_for_timeout(400)
+            check("the marks can be switched off", page.evaluate("window.__nfm.map.getLayoutProperty('flow-low', 'visibility')") == "none")
+            page.goto(f"http://localhost:{PORT}/validation.html")
+            page.wait_for_selector("#usa a", timeout=20000)
+            page.wait_for_timeout(800)
+            check("the validation page draws its map and tables", page.locator("#usa a").count() > 3000 and page.locator(".cmp").count() >= 6, f"{page.locator('#usa a').count()} gauges, {page.locator('.cmp').count()} tables")
+            page.screenshot(path=os.path.join(OUT, "validation.png"), full_page=True)
+            page.set_viewport_size({"width": 390, "height": 844})
+            fits(page, "validation on a phone", 390)
+            page.screenshot(path=os.path.join(OUT, "validation-phone.png"))
+            check("no page errors (flows)", not page.errors, "; ".join(page.errors[:2]))
+            page.context.close()
+
         if want("failures"):
             page = visit(MORGAN)
             page.blocked = ["3DEPElevation", "hazards.fema.gov"]
@@ -248,7 +280,7 @@ try:
             settled(page, "failed")
             page.wait_for_timeout(2500)
             text = page.inner_text("#dock")
-            check("USGS down: said so, coarse preview, no levels, no files", "did not answer" in text and cur(page, "s.rough") and "our estimate: about" not in text and page.is_disabled("[data-files]") and "dry" not in page.inner_text(".xs-chart"))
+            check("USGS down: said so, coarse preview, no levels, no files", "did not answer" in text and cur(page, "s.rough") and "our estimate: about" not in text.lower() and page.is_disabled("[data-files]") and "dry" not in page.inner_text(".xs-chart"))
             page.screenshot(path=os.path.join(OUT, "section-usgs-down.png"))
             page.blocked = ["hazards.fema.gov"]
             page.click("[data-again]")

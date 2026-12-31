@@ -21,13 +21,26 @@ regulatory map, and not for insurance, permits or design without checking.</p>
 <h2>Flows, against USGS gauges</h2>
 <p>A flood map starts with a flow. For each return period the map uses a flow from NOAA’s National Water Model, and
 USGS computes one from the peaks a gauge has measured. <span id="how-many"></span></p>
+<figure class="usa">
+<div id="usa"></div>
+<figcaption class="key"><svg viewBox="0 0 12 12"><path class="low" d="M1 2h10l-5 9z"/></svg>under half of the gauge’s flow
+<svg viewBox="0 0 12 12"><circle class="ok" cx="6" cy="6" r="3"/></svg>within a factor of 2
+<svg viewBox="0 0 12 12"><path class="high" d="M1 10h10l-5-9z"/></svg>more than double</figcaption>
+<p class="note">100-year flow, map against gauge. Click a mark to open the map there. Where there is no mark, nothing was checked.</p>
+</figure>
 <p class="key"><span class="k-dot"></span>half of the gauges lie above this ratio, half below
 <span class="k-bar"></span>the middle half of the gauges <span class="k-one"></span>map equals gauge</p>
 <h3>By return period</h3><div id="t-periods"></div>
 <h3>By drainage area, 100-year flow</h3><div id="t-area"></div>
 <h3>By how the gauge is described, 100-year flow</h3><div id="t-kind"></div>
 <h3>By state, 100-year flow</h3><div id="t-state"></div>
-<p class="note">A state is listed when at least five of its gauges could be compared. Every gauge and its numbers:
+<h3>What was left out, and why</h3>
+<p>Only part of the gauges can be used. Most often USGS publishes no peak-flow statistics for a gauge in the service we read. For
+some neither the drainage area nor the name shows that the gauge stands on our stream.</p>
+<div id="t-left"></div>
+<h3>What a gauge can say about its river</h3>
+<p id="reaches"></p>
+<p class="note">A state is listed above when at least five of its gauges could be compared. Every gauge and its numbers:
 <a href="data/gauges.json" download>gauges.json</a>. On the map, click a stream with a gauge to see both curves.</p>
 
 <h2>Water levels, against FEMA</h2>
@@ -47,6 +60,9 @@ levels nearby and says so when they do not fit.</p>
 <ul>
 <li><strong>Flows that are too small or too large.</strong> This is the largest single cause. It cannot be seen from the map alone.
 Compare with a gauge or a FEMA study first.</li>
+<li><strong>500-year flows below the 100-year flow.</strong> In 102 watersheds the 500-year flow comes from another method than the
+smaller floods. At 5,212 of their 57,823 reaches (9%) it is smaller than the 100-year flow, which cannot be right. Such a flood gets no
+level.</li>
 <li><strong>Pits and hollows.</strong> The method (HAND) measures height above the nearest stream and marks everything
 lower than the stream as flooded, in every flood. Gravel pits near Uintah, Utah, show as flooded in the 2-year flood.</li>
 <li><strong>The channel below water.</strong> Lidar and older terrain data show the water surface on the day of the survey, not
@@ -58,7 +74,9 @@ into the next one.</li>
 
 <h2>How this was checked</h2>
 <p>Gauges: peak-flow statistics from the USGS StreamStats gage service, for every gauge that sits on a stream of this map. A gauge counts
-only if USGS and this map give drainage areas within 25% of each other. Both numbers are estimates. The USGS value has its own
+only if something shows that it stands on the same stream: USGS and this map give drainage areas within 25% of each other, or the gauge
+carries the stream’s name and the areas are within half to double (or USGS gives none). It speaks for the parts of the same river that drain 0.5
+to 1.5 times as much, the range USGS uses to carry gauge statistics along a stream (Wood and others, 2016). Both numbers are estimates. The USGS value has its own
 uncertainty, largest for short records and rare floods, and it includes the effect of dams where the gauge does.</p>
 <p>Levels: 80 of FEMA’s cross sections with a level in NAVD88, picked at random in each watershed, among those that cross a
 stream of the map. Lines were lengthened until they left the flood. Ground: USGS 3DEP. FEMA’s level belongs to FEMA’s flow, so part of
@@ -71,6 +89,7 @@ each difference is a difference in flow, not in hydraulics.</p>
 <li>Maghami, I., Ames, D. P., Aghababaei, A., Chapagain, A. R., Anderson, J. M., &amp; Garcia, J. J. (2026). How well do U.S. National Water Model short-range forecasts predict flood event timing and magnitude? <em>Journal of Hydrology: Regional Studies</em>, 64, 103108. <a href="https://doi.org/10.1016/j.ejrh.2026.103108">10.1016/j.ejrh.2026.103108</a></li>
 <li>Omer, C. R., Nelson, E. J., &amp; Zundel, A. K. (2003). Impact of varied data resolution on hydraulic modeling and floodplain delineation. <em>JAWRA</em>, 39(2), 467–475. <a href="https://doi.org/10.1111/j.1752-1688.2003.tb04399.x">10.1111/j.1752-1688.2003.tb04399.x</a></li>
 <li>Smemoe, C. M., Nelson, E. J., Zundel, A. K., &amp; Miller, A. W. (2007). Demonstrating floodplain uncertainty using flood probability maps. <em>JAWRA</em>, 43(2), 359–371. <a href="https://doi.org/10.1111/j.1752-1688.2007.00028.x">10.1111/j.1752-1688.2007.00028.x</a></li>
+<li>Wood, M. S., Fosness, R. L., Skinner, K. D., &amp; Veilleux, A. G. (2016). Estimating peak-flow frequency statistics for selected gaged and ungaged sites in naturally flowing streams and rivers in Idaho. <em>USGS Scientific Investigations Report</em> 2016-5083. <a href="https://doi.org/10.3133/sir20165083">10.3133/sir20165083</a></li>
 <li>Wagle, P., et al. (2026). Integrating modeled flood maps from the National Water Model and diverse sources for enhanced forecasting and preparedness. <em>JAWRA</em>, 62(2), e70107. <a href="https://doi.org/10.1111/1752-1688.70107">10.1111/1752-1688.70107</a></li>
 </ul>
 <p class="note" id="made"></p>

@@ -16,6 +16,7 @@ const RULES = {
   edge: 6,       // the ground at a bank is the median this far around it (m)
   pit: 1,        // wet ground this far below the river is a pit or hollow (m)
   slack: 0.15,   // levels closer than half a foot count as the same
+  scatter: 1.2,  // the middle half of the bed readings must lie within 4 ft (set on five watersheds, tested on others)
   // Deepest a 2-year flood stands above the river (m), by stream order. In five watersheds 99 of 100
   // small reaches (order 1 to 3) stay under 3.2 m and orders 5 and 6 under 12.7 m; deeper means a pit.
   hollow: (order) => (order >= 8 ? 25 : order >= 5 ? 13 : 8),
@@ -71,19 +72,41 @@ function withArrays(core, arrays, outN, fn) {
   return res;
 }
 const stationsOf = (core, pts) => withArrays(core, [pts.flat()], pts.length, (p, o) => core.stations(p, pts.length, o));
-function analyse(core, st, z, mask, stream, order) {
+function analyse(core, st, z, mask, stream, order, stages) {
   const n = st.length, F = PERIODS.length, r = RULES;
-  const out = withArrays(core, [st, z, mask, [r.gap, r.banks, r.above, r.edge, stream ?? NaN, r.pit, r.slack, r.hollow(order ?? 5)]], 11 * F + 1 + n,
-    (a, b, c, l, o) => core.section(a, b, c, n, F, l, o));
+  const out = withArrays(core, [st, z, mask, stages ?? PERIODS.map(() => NaN), [r.gap, r.banks, r.above, r.edge, stream ?? NaN, r.pit, r.slack, r.hollow(order ?? 5)]], 11 * F + 4 + n,
+    (a, b, c, s, l, o) => core.section(a, b, c, n, F, s, l, o));
   const levels = PERIODS.map((p, i) => {
     const [verdict, first, last, left, right, level, width, total, stretches, above, same] = out.slice(11 * i, 11 * i + 11);
     return { p, verdict, first, last, left, right, level, width, total, stretches, above, same: PERIODS[same] };
   });
-  return { levels, river: out[11 * F], low: out.slice(11 * F + 1).map(Boolean) };
+  const [river, bed, spread, readings] = out.slice(11 * F, 11 * F + 4);
+  return { levels, river, bed, spread, readings, low: out.slice(11 * F + 4).map(Boolean) };
 }
 function thinOut(core, st, z, max) {
   const out = withArrays(core, [st, z], st.length + 2, (a, b, o) => core.thinned(a, b, st.length, max, o));
   return { keep: out.slice(2, 2 + out[0]), error: out[1] };
+}
+
+/* ---------------------------------------------------------------- the model's stages */
+const stageFiles = new Map();
+/** Height of the water above the model's river bed on a reach, for each flood (m, NaN for none), and why when there is none:
+ *  0 has stages, 1 no flow, 2 not in NOAA's table, 3 lake, 4 flow beyond the table. */
+async function stagesOf(reach) {
+  if (!reach?.h) return null;
+  if (!stageFiles.has(reach.h)) {
+    const p = ask(`${CONFIG.stages}${reach.h}.json`, (r) => r.json(), { timeout: 20000, tries: 2 }).then((d) => {
+      const rows = new Map(); let id = 0, k = 0;
+      d.id.forEach((step, i) => {
+        id += step; const why = d.why[i] ?? 0, cm = [], falls = [];
+        if (!why) { let v = 0; for (let f = 0; f < d.floods.length; f++) { const x = d.cm[k++]; if (x === -2) falls.push(d.floods[f]); cm.push(x < 0 ? NaN : (v += x) / 100); } }
+        rows.set(id, { why, falls, stages: PERIODS.map((q) => (d.floods.includes(q) && !why ? cm[d.floods.indexOf(q)] : NaN)) });
+      });
+      return rows;
+    });
+    stageFiles.set(reach.h, p); p.catch(() => stageFiles.delete(reach.h));
+  }
+  return (await stageFiles.get(reach.h)).get(Number(reach.id)) || { why: 2, stages: PERIODS.map(() => NaN) };
 }
 
 /* ---------------------------------------------------------------- lines */

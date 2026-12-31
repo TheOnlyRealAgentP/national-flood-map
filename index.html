@@ -45,6 +45,7 @@
     </div>
     <button class="btn" id="btn-share" title="Copy a link to this view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg><span>Share</span></button>
     <button class="btn" id="btn-about"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg><span>About</span></button>
+    <button class="btn" id="btn-units" aria-label="Switch units">ft</button>
     <button class="icon-btn" id="btn-theme" aria-label="Color theme" title="Color theme: automatic"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" class="fill"/></svg></button>
   </nav>
 </header>
@@ -90,6 +91,9 @@
     <section class="card">
       <h2>Layers</h2>
       <label class="row check"><input type="checkbox" id="lyr-streams" checked> Stream network <span class="sub">NWM reaches</span></label>
+      <label class="row check"><input type="checkbox" id="lyr-flow" checked> Flow check <span class="sub">against USGS gauges</span></label>
+      <div class="flow-legend" id="flow-legend"><p><i class="low"></i>100-year flow under half of the gauge’s</p><p><i class="high"></i>more than twice the gauge’s</p>
+        <p class="sub">Shown from zoom 7. No mark means it fits, or there is no gauge to check against: click the stream. <a href="validation.html">How good is this map?</a></p></div>
       <label class="row check"><input type="checkbox" id="lyr-huc8" checked> Watershed boundaries <span class="sub">HUC8</span></label>
       <label class="row check"><input type="checkbox" id="lyr-coverage"> Mapping coverage</label>
       <ul class="legend compact" id="coverage-legend" hidden></ul>
@@ -268,6 +272,7 @@
 <script src="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js"></script>
 <script src="https://unpkg.com/pmtiles@3.2.1/dist/pmtiles.js"></script>
 <script src="app.js"></script>
+<script src="flows.js"></script>
 <script src="section-data.js"></script>
 <script src="section.js"></script>
 <script src="section-export.js"></script>

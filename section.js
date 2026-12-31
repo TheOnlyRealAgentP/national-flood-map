@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const section = { mode: false, from: null, list: [], cur: null, unit: store.get('unit', 'ft'), flood: 100, view: 'line', stretch: 'fit', nextId: 1 };
+const section = { mode: false, from: null, list: [], cur: null, get unit() { return isUS() ? 'ft' : 'm'; }, flood: 100, view: 'line', stretch: 'fit', nextId: 1 };
 const unitK = () => (section.unit === 'ft' ? FT : 1);
 const num = (v, d = 1) => (Number.isFinite(v) ? fmt(v * unitK(), d) : '–');
 const femaColor = () => (isDark() ? '#b9a5ff' : '#6b2fb3');
@@ -23,14 +23,15 @@ function addSection(a, b, more = {}) {
 /** Fill in everything that depends on where the line is. */
 async function measure(s) {
   const turn = s.turn = (s.turn || 0) + 1, stale = () => s.turn !== turn;
-  Object.assign(s, { state: 'busy', problem: null, fema: null, source: null, rough: false });
+  Object.assign(s, { state: 'busy', problem: null, fema: null, source: null, rough: false, stage: null });
   const pts = along(s.a, s.b, 2);
   try {
     const core = await corePromise;
     const st = stationsOf(core, pts);
     s.stream = s.at == null ? null : s.at * st.at(-1);
     const blank = pts.map(() => NaN);
-    const fill = (z) => Object.assign(s, { pts, st, z, ...analyse(core, st, z, s.mask, s.stream, s.reach?.o) });
+    const fill = (z) => Object.assign(s, { pts, st, z, ...analyse(core, st, z, s.mask, s.stream, s.reach?.o, s.stage?.stages) });
+    const stage = stagesOf(s.reach).catch((e) => { console.warn(e); return { failed: true, stages: null }; });
     s.mask = await maskAt(pts).catch(() => { throw new Error('The flood map tiles did not load.'); });
     if (stale()) return;
     fill(blank);
@@ -38,7 +39,7 @@ async function measure(s) {
     // something to look at while USGS answers, clearly marked, without levels
     roughGround(pts).then((z) => { if (!stale() && s.state === 'busy') { Object.assign(s, { z, rough: true }); refreshSection(s); } }).catch(() => {});
     try {
-      const g = await real;
+      const g = await real; s.stage = await stage;
       if (stale()) return;
       if (!g.z.some(Number.isFinite)) throw new Error('USGS has no ground data on this line.');
       s.rough = false; s.step = g.step; fill(g.z); s.state = 'ready';
@@ -91,16 +92,34 @@ function niceTicks(a, b, n) { // steps of 1, 2 or 5
   return o;
 }
 const mappedFloods = (s) => s.levels.filter((l) => l.verdict !== V.DRY || l.p !== 500 || BY_HUC.get(s.reach?.h)?.p?.includes(500));
-const levelText = (s, l) => {
-  const d = (v) => `${num(v)} ${section.unit}`;
-  return { [V.GIVEN]: `about ${d(l.level)}`, [V.DRY]: s.stream == null || !l.total ? 'not flooded' : 'not flooded at the stream', [V.OPEN]: 'no level: the line ends inside the flood', [V.BANKS]: `no level: the banks differ by ${d(Math.abs(l.left - l.right))}`,
+const COASTAL = new Set(['01', '02', '03', '08', '12', '13', '17', '18']);
+/** Our own levels at a section: { from: 'stages' | 'edges' | null, rows: [{ p, level (m, NaN when withheld), text }], notes: [] }.
+ *  From the model's stages where the line crosses a stream; else, or when those cannot be read, from the flood's edges. */
+function ourLevels(s) {
+  const u = section.unit, d = (v) => `${num(v)} ${u}`, floods = mappedFloods(s), g = s.stage, notes = [];
+  const flow = s.reach ? flowCheck(s.reach.id) : null;
+  if (flow && flow.fit !== 'ok') notes.push(`The flow behind these levels is ${flow.fit === 'low' ? 'under half of' : 'more than twice'} what the gauge gives, so they are probably too ${flow.fit === 'low' ? 'low' : 'high'}.`);
+  const near = Number.isFinite(s.river) ? s.river : NaN;
+  if (near < 3 && COASTAL.has((s.reach?.h || '').slice(0, 2))) notes.push('Close to sea level: tides and storm surge can stand higher. This map has river floods only.');
+  if (g && !g.failed) {
+    const none = { 1: 'The map has no flow for this reach, so there is no level.', 2: 'NOAA’s tables do not have this reach, so there is no level.', 3: 'The stream runs through a lake or reservoir here. The method gives no level for lakes.', 4: 'The 100-year flow is larger than NOAA’s table for this reach goes. The table is not extended, so there is no level.' }[g.why]
+      || (!Number.isFinite(s.bed) ? 'The flood has too few clear edges on this line to read a level from.' : s.spread > RULES.scatter ? `The edges of the floods contradict each other here: they put the river bed ${d(s.spread)} apart. No level is given.` : null);
+    return { from: 'stages', why: none, notes: none ? [none] : notes, rows: floods.map((l) => {
+      const t = g.stages[PERIODS.indexOf(l.p)], level = none || l.verdict === V.DRY || !Number.isFinite(t) ? NaN : s.bed + t;
+      return { p: l.p, level, stage: t, text: Number.isFinite(level) ? `about ${d(level)}` : none ? 'no level' : l.verdict === V.DRY ? 'not flooded at the stream' : g.falls?.includes(l.p) ? 'no level: the map’s numbers put it below a smaller flood' : 'no level: flow beyond NOAA’s table' };
+    }) };
+  }
+  if (g?.failed) notes.push('The model’s stages could not be read. These levels come from the ground at the flood’s edges alone.');
+  return { from: 'edges', why: null, notes, rows: floods.map((l) => ({ p: l.p, level: l.verdict === V.GIVEN ? l.level : NaN, left: l.left, right: l.right, text: {
+    [V.GIVEN]: `about ${d(l.level)}`, [V.DRY]: s.stream == null || !l.total ? 'not flooded' : 'not flooded at the stream', [V.OPEN]: 'no level: the line ends inside the flood', [V.BANKS]: `no level: the banks differ by ${d(Math.abs(l.left - l.right))}`,
     [V.ABOVE]: 'no level: much of the wet ground is higher than the banks', [V.PIT]: 'no level: the flood fills a pit or hollow',
-    [V.CONTRADICTS]: 'no level: it contradicts another flood', [V.SAME]: `about the same as the ${l.same}-year` }[l.verdict];
-};
+    [V.CONTRADICTS]: 'no level: it contradicts another flood', [V.SAME]: `about the same as the ${l.same}-year` }[l.verdict] })) };
+}
+const ourLevel = (s, p) => (s.state === 'ready' ? ourLevels(s).rows.find((r) => r.p === p)?.level ?? NaN : NaN);
 
 /** The profile as SVG. Returns the picture and the scales, so that pointing can be turned into stations. */
 function profileSvg(s, { W, H, flood = section.flood, forFile = false }) {
-  const k = unitK(), u = section.unit, floods = mappedFloods(s), ramp = RAMP[forFile ? 'light' : themeKey()], F = PERIODS.indexOf(flood);
+  const k = unitK(), u = section.unit, floods = mappedFloods(s), ramp = RAMP[forFile ? 'light' : themeKey()], F = PERIODS.indexOf(flood), water = ourLevel(s, flood);
   const ink = forFile ? '#1a1a19' : 'var(--text)', soft = forFile ? '#6b6a64' : 'var(--muted)', grid = forFile ? '#dedcd6' : 'var(--border)', blue = forFile ? '#1c5cab' : 'var(--accent)';
   const fema = forFile ? '#6b2fb3' : femaColor(), pit = forFile ? '#a65f00' : pitColor();
   const L = 54, R = 62, T = 20, band = 9, B = floods.length * band + 40, plotW = W - L - R, plotH = Math.max(60, H - T - B);
@@ -112,7 +131,7 @@ function profileSvg(s, { W, H, flood = section.flood, forFile = false }) {
   }
   const zs = s.z.slice(i0, i1 + 1).filter(Number.isFinite), pick = s.levels[F];
   if (!zs.length) return { svg: `<div class="xs-wait" style="height:${H}px">${s.state === 'busy' ? 'Reading the ground from USGS…' : esc(s.problem || 'No ground data.')}</div>` };
-  let lo = Math.min(...zs), hi = Math.max(...zs, pick?.verdict === V.GIVEN ? pick.level : -Infinity);
+  let lo = Math.min(...zs), hi = Math.max(...zs, Number.isFinite(water) ? Math.min(water, Math.max(...zs) + 3) : -Infinity);
   const near = (s.fema?.near || []).filter((f) => f.datum === 'NAVD88');
   for (const f of near) if (f.level > lo && f.level < hi + Math.max(2, (hi - lo) * 0.25)) hi = Math.max(hi, f.level);
   const span = Math.max(hi - lo, 0.5); lo -= span * 0.04; hi += span * 0.06;
@@ -129,9 +148,9 @@ function profileSvg(s, { W, H, flood = section.flood, forFile = false }) {
   const dir = s.flow > 0 ? 'left to right, looking downstream' : s.flow < 0 ? 'left to right, looking UPSTREAM' : 'direction of flow not known';
   out.push(text(L, base + floods.length * band + 34, `${W < 480 ? '' : `Station, ${u}: `}${W < 480 ? dir[0].toUpperCase() + dir.slice(1) : dir}. ${W < 480 ? 'Heights' : 'Heights stretched'} ${fmt(sy / sx, sy / sx < 10 ? 1 : 0)}×.`, `fill="${soft}"`));
   // water of the chosen flood, only where a level is given
-  if (pick?.verdict === V.GIVEN && !s.rough) {
-    for (const [a, b] of runs((i) => i >= pick.first && i <= pick.last && s.z[i] < pick.level)) out.push(`<path d="${path(a, b)}L${x(s.st[b]).toFixed(1)},${y(pick.level).toFixed(1)}L${x(s.st[a]).toFixed(1)},${y(pick.level).toFixed(1)}Z" fill="${blue}" fill-opacity=".22" stroke="none"/>`);
-    out.push(`<line x1="${x(s.st[pick.first]).toFixed(1)}" x2="${x(s.st[pick.last]).toFixed(1)}" y1="${y(pick.level).toFixed(1)}" y2="${y(pick.level).toFixed(1)}" stroke="${blue}" stroke-width="1.6" stroke-dasharray="5 3"/>`);
+  if (Number.isFinite(water) && !s.rough) {
+    for (const [a, b] of runs((i) => i >= pick.first && i <= pick.last && s.z[i] < water)) out.push(`<path d="${path(a, b)}L${x(s.st[b]).toFixed(1)},${y(water).toFixed(1)}L${x(s.st[a]).toFixed(1)},${y(water).toFixed(1)}Z" fill="${blue}" fill-opacity=".22" stroke="none"/>`);
+    out.push(`<line x1="${x(s.st[pick.first]).toFixed(1)}" x2="${x(s.st[pick.last]).toFixed(1)}" y1="${y(water).toFixed(1)}" y2="${y(water).toFixed(1)}" stroke="${blue}" stroke-width="1.6" stroke-dasharray="5 3"/>`);
   }
   if (near.length === 2 && near.every((f) => f.level >= lo && f.level <= hi)) out.push(`<rect x="${L}" width="${(right - L).toFixed(1)}" y="${y(Math.max(near[0].level, near[1].level)).toFixed(1)}" height="${Math.abs(y(near[0].level) - y(near[1].level)).toFixed(1)}" fill="${fema}" fill-opacity=".1"/>`);
   for (const f of near) if (f.level >= lo && f.level <= hi) out.push(`<line x1="${L}" x2="${right.toFixed(1)}" y1="${y(f.level).toFixed(1)}" y2="${y(f.level).toFixed(1)}" stroke="${fema}" stroke-width="1.4"/>`);
@@ -150,11 +169,11 @@ function profileSvg(s, { W, H, flood = section.flood, forFile = false }) {
 
 /** What the colors and lines of the picture mean, as [kind, color, text]. */
 function profileKey(s, file = false) {
-  const u = section.unit, pick = s.levels[PERIODS.indexOf(section.flood)], out = [];
+  const u = section.unit, water = ourLevel(s, section.flood), out = [];
   const blue = file ? '#1c5cab' : 'var(--accent)';
   out.push(['line', file ? '#1a1a19' : 'var(--text)', s.rough ? 'Ground, ROUGH preview' : 'Ground, USGS 3DEP']);
   for (const f of (s.fema?.near || []).filter((q) => q.datum === 'NAVD88')) out.push(['line', file ? '#6b2fb3' : femaColor(), `FEMA 1% at section ${f.letter || '(no letter)'}: ${num(f.level)} ${u}`]);
-  if (pick?.verdict === V.GIVEN && !s.rough) out.push(['dash', blue, `${pick.p}-year, our estimate: about ${num(pick.level)} ${u}`]);
+  if (Number.isFinite(water) && !s.rough) out.push(['dash', blue, `${section.flood}-year, our estimate: about ${num(water)} ${u}`]);
   if (s.low?.some(Boolean)) out.push(['thick', file ? '#a65f00' : pitColor(), 'Likely a pit or hollow']);
   return out;
 }
@@ -165,15 +184,23 @@ function againstFema(s) {
   if (!near.length || s.state !== 'ready' || !l || l.verdict === V.PIT) return null;
   const lo = Math.min(...near), hi = Math.max(...near), edges = [l.left, l.right].filter(Number.isFinite), d = (v) => num(v);
   if (l.verdict === V.DRY) return { far: true, text: 'This map shows no 100-year flood at the stream here, but FEMA has a level.' };
-  if (!edges.length) return null;
+  if (!edges.length && !Number.isFinite(ourLevel(s, 100))) return null;
+  const ours = ourLevels(s), level = ours.rows.find((q) => q.p === 100)?.level;
+  if (ours.from === 'stages' && Number.isFinite(level)) {
+    const off = level < lo ? level - lo : level > hi ? level - hi : 0;
+    if (Math.abs(off) > 0.3) return { far: Math.abs(off) > 0.9, text: `This map’s 100-year level is ${d(Math.abs(off))} ${u} ${off < 0 ? 'below' : 'above'} FEMA’s here. Go by FEMA.` };
+    return { far: false, text: hi - lo > 1 ? `This map’s 100-year level lies between FEMA’s two levels. Those are ${d(hi - lo)} ${u} apart here, so this says little.` : 'This map’s 100-year level fits FEMA’s levels nearby.' };
+  }
   const under = lo - Math.max(...edges), over = Math.min(...edges) - hi;
   if (under > 0.3) return { far: under > 0.9, text: `This map’s 100-year flood is smaller than FEMA’s here. Its edges lie at least ${d(under)} ${u} below FEMA’s level. Go by FEMA.` };
   if (over > 0.3) return { far: over > 0.9, text: `This map’s 100-year flood is larger than FEMA’s here. Its edges lie at least ${d(over)} ${u} above FEMA’s level. Go by FEMA.` };
-  return { far: false, text: 'The edges of this map’s 100-year flood fit FEMA’s levels nearby.' };
+  if (hi - lo > 1) return { far: false, text: `The edges of this map’s 100-year flood lie between FEMA’s two levels. Those are ${d(hi - lo)} ${u} apart here, so this says little.` };
+  return { far: false, text: 'The edges of this map’s 100-year flood at the river fit FEMA’s levels nearby.' };
 }
 
 /* ---------------------------------------------------------------- texts used on screen and in every file */
 const PIT_NOTE = 'Part of the wet ground is a pit or hollow, lower than the river or far deeper than a 2-year flood. The method behind the map (HAND) marks everything below the stream as flooded, at any flow and even without a connection. Gravel pits and other hollows can be shown flooded for that reason alone.';
+const LEVEL_CHECK = 'In a check on 400 FEMA sections in five watersheds the typical miss was about 3 ft, and 1 in 10 missed by more than 11 ft. Where the map’s flow is wrong, so is the level.';
 function sectionNotes(s) {
   const g = s.source, floods = mappedFloods(s), k = Math.cos(s.a[1] * Math.PI / 180);
   const out = [
@@ -182,7 +209,11 @@ function sectionNotes(s) {
   ];
   if (s.fema?.near?.length) out.push(`FEMA levels: 1% annual chance (100-year) regulatory elevations at FEMA's own cross sections, from the National Flood Hazard Layer${s.fema.panel ? `, map panel ${s.fema.panel.id}${s.fema.panel.date ? `, effective ${s.fema.panel.date}` : ''}` : ''}${s.fema.letter ? `; changed by letter ${s.fema.letter.id}${s.fema.letter.date ? ` of ${s.fema.letter.date}` : ''}` : ''}.`);
   const versus = againstFema(s); if (versus) out.push(`Against FEMA: ${versus.text}`);
-  out.push('Estimated levels: this map has no depths. A level is taken from the ground at the two edges of the flooded area, and only when they agree within 2 ft. In a check on 400 FEMA sections in five watersheds, 172 passed; their typical miss against FEMA was 2.7 ft, and 1 in 10 missed by more than 12 ft. Agreeing banks do not prove a level right: where the map’s flow is wrong, so is the level.');
+  if (s.reach) out.push(`Flow check: ${flowText(s.reach.id)}`);
+  const ours = s.state === 'ready' ? ourLevels(s) : null;
+  if (ours?.from === 'stages') out.push(`Our levels are estimates, NAVD88. NOAA’s HAND tables (release 4.9.9.0) give the height of the water above the model’s river bed for the map’s flow. The bed is read from the ground at the edges of all floods on both banks${Number.isFinite(s.bed) ? ` (${s.readings} readings, the middle half within ${num(s.spread)} ${section.unit})` : ''}. ${LEVEL_CHECK}`);
+  else out.push(`Our levels are estimates, NAVD88, read from the ground at the two edges of each flood, and only when these agree within 2 ft. ${LEVEL_CHECK}`);
+  if (ours) out.push(...ours.notes);
   if (s.low?.some(Boolean)) out.push(PIT_NOTE);
   out.push('Limits: research product. Not a FEMA regulatory map, not for insurance, permits or design without checking. Bridges, culverts, dams and local studies are not represented, and levees only in part.');
   return out;
@@ -207,6 +238,7 @@ function openSection(s) {
   dock().hidden = false; $('#toast').hidden = true;
   $('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'); // its (i) button opens it again
   if (!s.st) measure(s);
+  if (!FLOW.byReach) loadFlows().then(() => refreshSection(s), () => refreshSection(s));
   renderDock(); syncMap(); keepInView(s); saveSections();
 }
 function closeDock() {
@@ -251,7 +283,7 @@ function renderDock() {
   on('[data-new]', 'click', (e) => setSectionMode(true, e.detail === 0));
   on('[data-remove]', 'click', () => removeSection(s));
   on('[data-close-dock]', 'click', closeDock);
-  on('[data-unit]', 'click', () => { section.unit = u === 'ft' ? 'm' : 'ft'; store.set('unit', section.unit); renderDock(); });
+  on('[data-unit]', 'click', () => setUnits(u === 'ft' ? 'm' : 'ft'));
   on('[data-flip]', 'click', () => { turnRound(s); forget(s); openSection(s); });
   on('[data-again]', 'click', () => { measure(s); renderDock(); });
   on('[data-flood]', 'change', (e) => { section.flood = Number(e.target.value); drawProfile(s); });
@@ -262,7 +294,7 @@ function renderDock() {
 }
 
 function sideHtml(s) {
-  const u = section.unit, f = s.fema;
+  const u = section.unit, f = s.fema, flow = s.reach ? flowCheck(s.reach.id) : null;
   if (s.state === 'failed') return `<div class="xs-box warn"><strong>${esc(s.problem)}</strong><p>${s.rough ? 'The dotted ground is a coarse preview, good for finding the valley and nothing else.' : ''} Levels and downloads need the USGS data.</p><button class="btn" data-again>Try again</button></div>`;
   let fema;
   if (!f) fema = '<p class="sub">Asking FEMA…</p>';
@@ -275,12 +307,15 @@ function sideHtml(s) {
       + (versus ? `<p class="${versus.far ? 'xs-box warn' : ''}">${esc(versus.text)}</p>` : '')
       + `<p class="sub">Zone ${esc(z ? z.code : 'not mapped')}${z?.sub ? ` (${esc(z.sub.toLowerCase())})` : ''}${f.panel ? ` · panel ${esc(f.panel.id)}, effective ${f.panel.date || 'date not given'}` : ''}${f.letter ? ` · revised by ${esc(f.letter.id)}` : ''} · <a href="${f.link}" target="_blank" rel="noopener">FEMA map center</a></p>`;
   }
-  const floods = s.levels ? mappedFloods(s) : [];
-  const ours = s.state !== 'ready' ? '<p class="sub">Waiting for the ground…</p>'
-    : `<table class="tbl xs-ours"><thead><tr><th>Flood</th><th>Left bank</th><th>Right bank</th><th>Level, ${u}</th></tr></thead><tbody>${floods.map((l) => `<tr><td><label><input type="radio" name="xs-flood" data-flood value="${l.p}" ${l.p === section.flood ? 'checked' : ''}> ${l.p}-year</label></td><td>${num(l.left)}</td><td>${num(l.right)}</td><td class="${l.verdict === V.GIVEN ? '' : 'why'}">${levelText(s, l)}</td></tr>`).join('')}</tbody></table>`;
+    const mine = s.state === 'ready' ? ourLevels(s) : null, edges = mine?.from === 'edges', bad = flow && flow.fit !== 'ok';
+  const ours = !mine ? '<p class="sub">Waiting for the ground…</p>'
+    : mine.notes.map((t, i) => `<p class="${bad && i === 0 && !mine.why ? 'xs-box warn' : 'sub'}">${esc(t)}</p>`).join('')
+      + (mine.why ? '' : `<table class="tbl ${edges ? 'xs-ours' : 'xs-stage'}"><thead><tr><th>Flood</th>${edges ? '<th>Left bank</th><th>Right bank</th>' : `<th>Above the model’s bed, ${u}</th>`}<th>Level, ${u} NAVD88</th></tr></thead><tbody>${mine.rows.map((l) => `<tr><td><label><input type="radio" name="xs-flood" data-flood value="${l.p}" ${l.p === section.flood ? 'checked' : ''}> ${l.p}-year</label></td>${edges ? `<td>${num(l.left)}</td><td>${num(l.right)}</td>` : `<td>${num(l.stage)}</td>`}<td class="${Number.isFinite(l.level) ? '' : 'why'}">${l.text}</td></tr>`).join('')}</tbody></table>`)
+      + (!edges && !mine.why ? `<p class="sub">Bed read from ${s.readings} flood edges; the middle half agree within ${num(s.spread)} ${u}.</p>` : '');
   return `${s.low?.some(Boolean) ? `<div class="xs-box warn"><p>${PIT_NOTE}</p></div>` : ''}
     <h3 style="--c:${femaColor()}">FEMA’s regulatory level <span class="sub">1% (100-year), NAVD88</span></h3>${fema}
-    <h3>Our estimate <span class="sub">from the flood’s edges; often not possible</span></h3>${ours}
+    <h3>Our flow <span class="sub">checked at a gauge</span></h3><p class="${flow && flow.fit !== 'ok' ? 'xs-box warn' : 'sub'}" data-flow>${esc(s.reach ? flowText(s.reach.id) : 'No stream of the map crosses this line, so there is no flow to check.')}</p>
+    <h3>Our estimate <span class="sub">${edges ? 'from the flood’s edges; often not possible' : 'from the model’s stages'}</span></h3>${ours}
     <details><summary>Sources and limits</summary>${s.levels ? sectionNotes(s).map((t) => `<p class="note">${esc(t)}</p>`).join('') : ''}</details>`;
 }
 
@@ -421,6 +456,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { setSectionMode(false); map.getSource('xs-dot')?.setData(NONE); $('#toast').hidden = true; }
   if (e.key === 'Enter' && document.activeElement === map.getCanvas()) { e.preventDefault(); const c = map.getCenter(); pickedPoint(c, map.project(c)); }
 });
+window.nfmUnits = () => section.cur && refreshSection(section.cur);
 // colors in the picture follow the theme
 const recolor = () => section.cur && refreshSection(section.cur);
 new MutationObserver(recolor).observe(document.documentElement, { attributeFilter: ['data-theme'] });

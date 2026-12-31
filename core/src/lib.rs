@@ -189,6 +189,36 @@ pub fn settle(levels: &mut [Level], slack: f64) {
     }
 }
 
+/// The bed the model measures its stages from, read off the map: where a flood ends, the ground is
+/// about `stage` above that bed. Every flood gives a reading on each bank.
+#[derive(Clone, Copy, Debug)]
+pub struct Bed {
+    /// Middle of the readings (m); NaN with fewer than four.
+    pub height: f64,
+    /// Range of the middle half of the readings (m).
+    pub spread: f64,
+    pub readings: usize,
+}
+
+/// NOAA's program leaves water shallower than 0.1 ft out of the extent, so a flood ends where the
+/// ground is that much below the water.
+const SHALLOW: f64 = 0.03048;
+
+/// `stages` holds the model's stage for each of `levels` (m), NaN where there is none.
+pub fn bed(levels: &[Level], stages: &[f64]) -> Bed {
+    let mut v: Vec<f64> = levels.iter().zip(stages)
+        .filter(|(l, s)| s.is_finite() && !matches!(l.verdict, Verdict::Dry | Verdict::BelowRiver))
+        .flat_map(|(l, s)| [l.left, l.right].map(|edge| edge - (s - SHALLOW)))
+        .filter(|b| b.is_finite()).collect();
+    let n = v.len();
+    if n < 4 {
+        return Bed { height: f64::NAN, spread: f64::NAN, readings: n };
+    }
+    v.sort_by(f64::total_cmp);
+    let at = |p: f64| { let x = p * (n - 1) as f64; let i = x.floor() as usize; v[i] + (v[(i + 1).min(n - 1)] - v[i]) * (x - i as f64) };
+    Bed { height: at(0.5), spread: at(0.75) - at(0.25), readings: n }
+}
+
 /// At most `max` of the points of a profile, dropping first those that change its shape least.
 /// Returns the kept indices and the largest height error this makes (m). Both ends stay.
 pub fn thin(st: &[f64], z: &[f64], max: usize) -> (Vec<usize>, f64) {
@@ -388,6 +418,20 @@ mod tests {
             let v: Vec<f64> = l.iter().filter(|l| l.verdict == Verdict::Estimated).map(|l| l.level).collect();
             assert!(v.windows(2).all(|w| w[1] >= w[0]), "{v:?}");
         }
+    }
+
+    #[test]
+    fn bed_comes_back_from_the_edges() {
+        // bed at 100 m, stages 1 to 6 m; one bank of one flood is off by 5 m and does not matter
+        let stages = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+        let mut l: Vec<Level> = stages.iter().map(|s| { let (st, z, wet) = valley(100.0 + s - SHALLOW); one(&st, &z, &wet, &LIM) }).collect();
+        l[2].left += 5.0;
+        let b = bed(&l, &stages);
+        assert_eq!(b.readings, 12);
+        assert!((b.height - 100.0).abs() < 0.06 && b.spread < 0.1, "{b:?}");
+        // without a stage, or with too few floods, there is no bed
+        assert!(bed(&l, &[f64::NAN; 6]).height.is_nan());
+        assert!(bed(&l[..1], &stages[..1]).height.is_nan());
     }
 
     #[test]

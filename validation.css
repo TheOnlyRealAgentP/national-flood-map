@@ -21,3 +21,15 @@ body.page { overflow: auto; height: auto; }
 .cmp td.plot svg { display: block; width: 240px; height: 26px; stroke: none; }
 .cmp tbody tr:hover { background: var(--surface-2); }
 .cmp .wrap { white-space: normal; }
+.usa { margin: 16px 0 24px; }
+.usa svg.map { width: 100%; height: auto; display: block; stroke: none; }
+.usa .st { fill: var(--surface-2); stroke: var(--border); stroke-width: 6; }
+.page { --low: #b45309; --high: #00897b; }
+:root[data-theme="dark"] .page { --low: #cf8a24; --high: #17a894; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .page { --low: #cf8a24; --high: #17a894; } }
+.low { fill: var(--low); } .high { fill: var(--high); } .ok { fill: var(--muted); }
+.usa a { cursor: pointer; }
+.usa a:focus-visible path, .usa a:hover path, .usa a:hover circle { stroke: var(--text); stroke-width: 8; }
+.key svg { width: 12px; height: 12px; stroke: none; }
+.key svg:not(:first-child) { margin-left: 12px; }
+@media (max-width: 760px) { .page main { font-size: 15px; } }
