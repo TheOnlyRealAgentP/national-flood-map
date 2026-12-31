@@ -7,7 +7,9 @@
 //! contradict each other or the ground between them.
 
 mod browser;
+pub mod files;
 pub mod project;
+pub mod trace;
 
 /// Distance in metres between two close points on WGS84 (radii of curvature at the mean
 /// latitude). Meant for steps of up to a few kilometres.
