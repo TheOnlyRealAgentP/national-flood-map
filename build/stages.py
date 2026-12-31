@@ -1,4 +1,4 @@
-"""How high the water stands above the model's river bed, for every reach and flood -> dist/stages/<huc8>.json
+"""How high the water stands above the model's river bed, for every reach and flood -> data/stages/<huc8>.json
 
 NOAA's HAND release holds, for each piece of stream, a table of stage against flow (hydrotable.parquet in
 the public bucket ciroh-owp-hand-fim). This looks up the map's flows in it, the way NOAA's program does when
@@ -31,7 +31,7 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_compl
 import numpy as np
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(REPO, "dist", "stages")
+OUT = os.path.join(REPO, "data", "stages")
 BUCKET = "https://ciroh-owp-hand-fim.s3.amazonaws.com/"
 RELEASE = "hand_fim_4_9_9_0"
 PERIODS = [2, 5, 10, 25, 50, 100, 500]

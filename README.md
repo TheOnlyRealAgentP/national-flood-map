@@ -55,13 +55,22 @@ cd core && cargo test
 cargo build --release --target wasm32-unknown-unknown
 cp target/wasm32-unknown-unknown/release/nfm_core.wasm ../lib/
 python build/spcs.py cb_2023_us_county_5m.shp     # data/spcs83.json, state plane zones
-python build/stages.py download DIR && python build/stages.py run DIR 2    # dist/stages/, for Hugging Face
+python build/stages.py download DIR && python build/stages.py run DIR 2    # data/stages/
 python build/gauges.py DIR                        # data/gauges.json, flow-check.json, validation.json
 python build/levels_check.py CHOSEN SCORED LOG    # data/levels-check.json
 python tests/section_check.py --out DIR           # browser, live services
 python tests/export_check.py DIR                  # the files, read by ezdxf and PROJ
 python tests/ras_check.py DIR/ras3/expected.json test.g01   # after an import into HEC-RAS
 ```
+
+### Water heights (`data/stages/`)
+
+How high the water stands above the model's river bed, for 2,122,896 of the 2,153,409 reaches and each flood. Source: the stage
+tables (`hydrotable.parquet`) of NOAA's Office of Water Prediction HAND release 4.9.9.0, public bucket `ciroh-owp-hand-fim`,
+downloaded on 2026-12-31 (4.8 GB), looked up with this map's flows. 2,109 files, one for each watershed, 34.5 MB in all; a visitor
+loads only those of the watersheds they open, about 3 KB each. The heights are estimates and as good as the flows behind them.
+To make them again: `python build/stages.py download DIR`, then `run DIR 2`, with the reach tables of the dataset in `DIR/reaches/`.
+The download took 20 minutes, the run 16. The format is described at the top of `build/stages.py`.
 
 Open a local copy with `?hosted` to use the published tiles instead of `dist/`.
 

@@ -15,8 +15,7 @@ const CONFIG = {
   dataBase: LOCAL ? new URL('dist/', location.href).href
                   : 'https://huggingface.co/datasets/TheOnlyRealAgentP/national-flood-map-data/resolve/main/',
   // stage of each reach at each flood, one small file per watershed (build/stages.py)
-  stages: ['localhost', '127.0.0.1'].includes(location.hostname) ? new URL('dist/stages/', location.href).href
-    : 'https://huggingface.co/datasets/TheOnlyRealAgentP/national-flood-map-data/resolve/main/stages/',
+  stages: new URL('data/stages/', location.href).href,
   hfPage: 'https://huggingface.co/datasets/TheOnlyRealAgentP/national-flood-map-data',
   site: new URL('./', location.href).href,
 };
@@ -428,7 +427,7 @@ function initMap() {
       if (hovered) map.setFeatureState({ source: 'huc8', sourceLayer: 'huc8', id: hovered }, { hover: true });
     }
     map.getCanvas().style.cursor = reach || huc ? 'pointer' : '';
-    if (document.body.classList.contains('on-section')) hoverPopup.remove(); // the profile says more
+    if (window.nfmNearSection?.(e.point)) hoverPopup.remove(); // it would cover the section's name, and the profile says more
     else if (reach) {
       hoverPopup.setLngLat(e.lngLat).setHTML(`<strong>${esc(reach.properties.n || 'Unnamed reach')}</strong><br>100-year flow ${uFlow(reach.properties.q100)}`).addTo(map);
     } else if (huc && map.getZoom() < 9) {
@@ -441,7 +440,7 @@ function initMap() {
   map.on('mouseout', () => hoverPopup.remove());
   const clickPopup = new maplibregl.Popup({ closeButton: true, offset: 6, maxWidth: '260px' });
   map.on('click', async (e) => {
-    if (window.nfmTool?.(e)) return; // the cross-section tool takes the click
+    if (window.nfmTool?.(e)) { hoverPopup.remove(); return; } // the cross-section tool takes the click
     const reach = state.streams && pickReach(e.point);
     if (reach) { selectReach(reach); return; }
     const huc = map.queryRenderedFeatures(e.point, { layers: ['huc8-hit'] })[0];
@@ -898,7 +897,8 @@ function showReach(p) {
     + `<p class="${check && check.fit !== 'ok' ? 'xs-box warn' : 'note'}" data-flow>${esc(flowText(p.id, p.g))} <a href="validation.html">How good is this map?</a></p>`
     + table(['Return period', `Map, ${flowUnit()}`, ...(theirs.length ? [`USGS, ${flowUnit()}`] : []), ...(high ? [`Above bed, ${isUS() ? 'ft' : 'm'}`] : []), `Flooded, ${isUS() ? 'acres' : 'km²'}`],
       PERIODS.filter((t) => p['q' + t] != null || usgs(t) != null).map((t) => [`${t}-year`, p['q' + t] == null ? '–' : fmtSig(flowIn(p['q' + t])), ...(theirs.length ? [usgs(t) == null ? '–' : fmtSig(usgs(t))] : []), ...(high ? [high(t)] : []), wet(p['a' + t])]))
-    + (NO_STAGE[p.stage?.why] ? `<p class="note">${NO_STAGE[p.stage.why]}</p>` : high ? '<p class="note">Above bed: height of the water over the model’s river bed, from NOAA’s tables. For a level, make a cross section.</p>' : '')
+    + (p.q500 != null && p.q100 != null && p.q500 < p.q100 ? `<p class="xs-box warn">The 500-year flow here (${uFlow(p.q500)}) is smaller than the 100-year flow (${uFlow(p.q100)}). That cannot be right: the two come from different methods. Do not use the 500-year flood of this reach.</p>` : '')
+    + (NO_STAGE[p.stage?.why] ? `<p class="${p.stage.why === 4 ? 'xs-box warn' : 'note'}">${NO_STAGE[p.stage.why]}</p>` : high ? '<p class="note">Above bed: height of the water over the model’s river bed, from NOAA’s tables. For a level, make a cross section.</p>' : '')
     + (theirs.length ? `<p class="note">USGS: peak-flow statistics from the StreamStats gage service${gauge.reg ? '; flows here are regulated' : ''}.</p>` : '')
     + `<p class="note">Flooded area is counted inside this reach's own NWM catchment.</p>
       <div class="actions-row"><button class="btn" data-goto-huc>Open watershed</button>
@@ -1010,7 +1010,7 @@ async function geocode(q) {
   const key = q.toLowerCase();
   if (geoCache.has(key)) return geoCache.get(key);
   const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=6&lang=en&bbox=-179.2,17.5,-64.5,71.5`;
-  const p = fetch(url).then((r) => (r.ok ? r.json() : { features: [] })).then((j) => (j.features || [])
+  const p = fetch(url, { signal: AbortSignal.timeout(8000) }).then((r) => (r.ok ? r.json() : { features: [] })).then((j) => (j.features || [])
     .filter((f) => (f.properties.countrycode || '').toUpperCase() === 'US')
     .slice(0, 5)
     .map((f) => {
@@ -1019,7 +1019,7 @@ async function geocode(q) {
       const name = pr.name || [pr.housenumber, pr.street].filter(Boolean).join(' ') || 'Place';
       return { name: pr.housenumber && pr.street ? `${pr.housenumber} ${pr.street}` : name, detail: detail || (pr.osm_value || ''),
         center: f.geometry.coordinates, bbox: e ? [e[0], e[3], e[2], e[1]] : null };
-    })).catch(() => []);
+    })).catch(() => { geoCache.delete(key); return []; });
   geoCache.set(key, p);
   return p;
 }
@@ -1030,6 +1030,7 @@ async function runSearch(q) {
   const nq = norm(q);
   if (!nq) { box.hidden = true; $('#search').setAttribute('aria-expanded', 'false'); return; }
   const items = [];
+  let placesP = null;
   if (/^\d{2,8}$/.test(nq)) {
     for (const c of CATALOG) if (c.h.startsWith(nq)) { items.push({ kind: 'huc', c }); if (items.length >= 8) break; }
   }
@@ -1038,7 +1039,7 @@ async function runSearch(q) {
     if (at) items.unshift({ kind: 'reach', id: nq, at });
   }
   if (!/^\d+$/.test(nq)) {
-    const placesP = nq.length >= 3 ? geocode(q) : Promise.resolve([]);
+    if (nq.length >= 3) placesP = geocode(q);
     for (const c of CATALOG) if (norm(c.n).includes(nq)) { items.push({ kind: 'huc', c }); if (items.length >= 6) break; }
     const k = /^[a-z0-9]/.test(nq) ? nq[0] : '_';
     const rows = await nameShard(k);
@@ -1049,8 +1050,18 @@ async function runSearch(q) {
         items.push({ kind: 'river', r }); if (++n >= 12) break;
       }
     }
-    for (const p of await placesP) items.push({ kind: 'place', p });
   }
+  // Places come from an outside service. Wait a moment for it; if it is slow, show rivers and watersheds, and
+  // add the places below them when they come, unless the list was closed or somebody is choosing in it.
+  const add = (found) => { for (const p of found) items.push({ kind: 'place', p }); };
+  const soon = placesP && await Promise.race([placesP, new Promise((go) => setTimeout(go, 600))]);
+  if (soon) add(soon);
+  showResults(q, items, !!placesP && !soon);
+  if (placesP && !soon) { add(await placesP); if (!box.hidden && searchSel < 0) showResults(q, items, false, true); }
+}
+
+function showResults(q, items, waiting, late = false) {
+  const box = $('#search-results');
   if ($('#search').value.trim() !== q) return; // stale
   searchItems = items; searchSel = -1;
   const hucs = items.filter((i) => i.kind === 'huc'), rivers = items.filter((i) => i.kind === 'river'), reaches = items.filter((i) => i.kind === 'reach');
@@ -1068,10 +1079,12 @@ async function runSearch(q) {
   let html = '';
   const idx = (it) => items.indexOf(it);
   if (reaches.length) html += '<h4>Reach</h4>' + reaches.map((it) => rowHtml(it, idx(it))).join('');
-  if (places.length) html += '<h4>Places</h4>' + places.map((it) => rowHtml(it, idx(it))).join('');
+  const group = places.length ? '<h4>Places</h4>' + places.map((it) => rowHtml(it, idx(it))).join('') : '';
+  if (!late) html += group;
   if (rivers.length) html += '<h4>Rivers and streams</h4>' + rivers.map((it) => rowHtml(it, idx(it))).join('');
   if (hucs.length) html += '<h4>Watersheds</h4>' + hucs.map((it) => rowHtml(it, idx(it))).join('');
-  box.innerHTML = (html || '<div class="empty">No matches. Try a town, a river, a watershed name, or an 8-digit HUC code.</div>')
+  if (late) html += group;
+  box.innerHTML = (html || waiting && '<div class="empty">Looking for places…</div>' || '<div class="empty">No matches. Try a town, a river, a watershed name, or an 8-digit HUC code.</div>')
     + (places.length ? '<div class="empty small">Place search: Photon / © OpenStreetMap</div>' : '');
   box.hidden = false; $('#search').setAttribute('aria-expanded', 'true');
 }
@@ -1096,10 +1109,17 @@ function chooseSearch(i) {
   }
   if (it.kind === 'reach') {
     map.flyTo({ center: it.at, zoom: 13 });
-    map.once('moveend', () => waitTiles(8000).then(() => {
-      const f = map.querySourceFeatures('streams', { sourceLayer: 'streams', filter: ['==', ['get', 'id'], Number(it.id)] })[0];
-      if (f) selectReach(f);
-    }));
+    const turn = chooseSearch.turn = (chooseSearch.turn || 0) + 1, before = state.selectedReach;
+    map.once('moveend', async () => { // on a slow line the tiles with the reach can take a while
+      for (let k = 0; k < 20; k++) {
+        await waitTiles(4000);
+        if (turn !== chooseSearch.turn || before !== state.selectedReach) return; // the person went on to something else
+        const f = map.querySourceFeatures('streams', { sourceLayer: 'streams', filter: ['==', ['get', 'id'], Number(it.id)] })[0];
+        if (f) { selectReach(f); return; }
+        await new Promise((go) => setTimeout(go, 500));
+      }
+      toast('The stream did not load. Try again in a moment.');
+    });
   }
 }
 

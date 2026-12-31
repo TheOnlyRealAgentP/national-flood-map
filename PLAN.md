@@ -217,7 +217,7 @@ within about 1 ft of the recovered one.
 `build/stages.py download` and `run`: 2,109 tables, 4.8 GB, sizes and checksums as listed by the bucket; all watersheds done in 16 minutes with two
 workers, none failed. 2,122,896 of 2,153,409 reaches (98.6%) have a stage. Without: 24,217 flows beyond the end of NOAA's table, 5,729 lakes, 460 no
 flow (all in Utah Lake, 16020201), 107 not in the table. 4,758 single floods are left out because they would come out lower than a smaller flood, most of
-them 500-year flows from another method. Result: `dist/stages/`, 34.5 MB in 2,109 files, about 3 KB packed for each watershed a visitor opens.
+them 500-year flows from another method. Result: `data/stages/`, 34.5 MB in 2,109 files, about 3 KB packed for each watershed a visitor opens.
 
 *Test.* Three watersheds in each state, at random (seed 20261231), with at least 30 FEMA sections in their box, written down at 14:38 before the national
 run; the five pilot watersheds left out. Up to 10 sections in each, at random. 116 of 143 watersheds had sections that cross a stream of the map; 27 had
@@ -243,3 +243,26 @@ gauge on the same river; 19,926 of them are under half, 4,842 over double.
 
 - Hybrid watersheds: the 500-year flow is below the 100-year flow at 5,212 of 57,823 reaches (102 watersheds).
 - 24,217 reaches whose 100-year flow is beyond NOAA's table: 57% show no flood at all, against 10% of their neighbors.
+
+### Correcting the two problems (planned, not started)
+
+*500-year flow below the 100-year flow.* The Hybrid watersheds take 2 to 100 years from CIROH's flows and only 500 years from our own LP-III fit.
+1. List the reaches: `reaches/<huc8>.csv`, `q500yr_cms < q100yr_cms` (5,212 reaches, 102 watersheds).
+2. Take the 500-year flow from the same source as the rest. Best: extend CIROH's own 2- to 100-year curve with the shape of the LP-III fit, that is
+   q500 = q100(CIROH) x q500(LP-III) / q100(LP-III). The ratio is never under 1, so the order is right everywhere, not only at the 5,212.
+3. Test on gauges before anything is mapped: 263 gauges have a 500-year value on both sides; the new flows must not be worse there.
+4. Map the 500-year flood again for the 126 Hybrid watersheds, then tiles, reach tables, stages and this page's numbers.
+Needs the FIMserv project on the other computer. Until then the page warns at each such reach and gives no 500-year level.
+
+*Floods missing beyond the end of NOAA's table.* 24,217 reaches, mostly flat land in Arkansas, Louisiana and Mississippi.
+1. Sort them by cause: a table that ends too early for a plausible slope, or a flow that is too large for the stream.
+2. For the first kind, look at the reach's slope in the table's source file (`src_full_crosswalked`). Very small slopes give almost no flow at any stage;
+   NOAA sets a floor for them. A table with a corrected slope is a new model result, so it must be marked as ours, not NOAA's.
+3. Do not extend a table by its last two points: the stage would be a guess of tens of feet.
+4. Test against FEMA's sections in ten such watersheds, chosen before looking, before anything is mapped again.
+Until then the page says at each such reach that the flood may be too small or missing.
+
+### Known
+
+- MapLibre 5.6.0 sometimes loses one frame on a long flight in globe view (`_updateRetainedTiles`, "reading 'key'"). The map arrives as it should.
+  The site had this before the engineering tool. The function is rewritten in 5.24; update the library in a step of its own, with all tests.

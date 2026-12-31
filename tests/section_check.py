@@ -69,7 +69,11 @@ def cur(page, what):
 def settled(page, state="ready"):
     page.wait_for_function(f"window.__nfmSection.section.cur?.state === '{state}'", timeout=200000)
     if state == "ready":
-        page.wait_for_function("window.__nfmSection.section.cur?.fema && window.__nfmSection.section.cur?.source", timeout=90000)
+        page.wait_for_function("window.__nfmSection.section.cur?.fema", timeout=180000)
+        try:  # the survey date is a bonus; the page does without it when USGS does not answer
+            page.wait_for_function("window.__nfmSection.section.cur?.source", timeout=60000)
+        except Exception:
+            print("  USGS did not say when the ground was surveyed")
     page.wait_for_timeout(900)
 
 
@@ -80,6 +84,13 @@ def stream(page, name):
           const s = m.project([(l[i][0] + l[i-1][0]) / 2, (l[i][1] + l[i-1][1]) / 2]);
           const x = s.x + box.left, y = s.y + box.top, el = document.elementFromPoint(x, y);
           if (x > 60 && x < W - 90 && y > 170 && y < innerHeight - 90 && el === m.getCanvas()) return {x, y}; } return null; }""", name)
+
+
+def whole(page, name):
+    """A long page in parts: Chromium repeats a picture after 8,192 pixels."""
+    height, width = page.evaluate("document.documentElement.scrollHeight"), page.viewport_size["width"]
+    for k, y in enumerate(range(0, height, 6000)):
+        page.screenshot(path=os.path.join(OUT, f"{name}-{k + 1}.png"), full_page=True, clip={"x": 0, "y": y, "width": width, "height": min(6000, height - y)})
 
 
 def fits(page, name, width):
@@ -95,7 +106,8 @@ try:
             ctx = b.new_context(viewport={"width": w, "height": h}, is_mobile=mobile, has_touch=mobile, device_scale_factor=2 if mobile else 1, accept_downloads=True)
             page = ctx.new_page()
             page.errors = []
-            page.on("pageerror", lambda e: page.errors.append(str(e)))
+            # MapLibre 5.6 now and then loses one frame on a long flight (PLAN.md, "Known"); everything else counts
+            page.on("pageerror", lambda e: print("  note: MapLibre lost a frame") if "_updateRetainedTiles" in (e.stack or "") else page.errors.append(str(e)))
             page.blocked = [block] if block else []
             page.route("**/*", lambda r: r.abort() if any(x and x in r.request.url for x in page.blocked) else r.continue_())
             page.goto(URL + where, wait_until="domcontentloaded")
@@ -121,7 +133,7 @@ try:
             i = s["n"] // 3
             q = ground(*s["pts"][i])
             print("SKIP ground against the USGS point service (it did not answer)") if q is None else check("ground agrees with the USGS point service within 0.3 m", abs(q - s["z"][i]) < 0.3, f"{s['z'][i]:.2f} / {q:.2f} m")
-            check("ground source has cell size and survey date", s["source"]["res"] <= 10 and s["source"]["from"], json.dumps(s["source"]))
+            check("ground source has cell size and survey date", s["source"] and s["source"]["res"] <= 10 and s["source"]["from"], json.dumps(s["source"]))
             check("FEMA levels near the section, in NAVD88", s["fema"]["near"] and s["fema"]["near"][0]["datum"] == "NAVD88", "; ".join(f"{f['letter']} {f['level'] / 0.3048:.1f} ft {f['d']:.0f} m {f['where']}" for f in s["fema"]["near"]))
             ours = page.evaluate("(() => { const o = ourLevels(window.__nfmSection.section.cur); return { from: o.from, why: o.why, rows: o.rows.map((r) => [r.p, r.level]) }; })()")
             given = [v for _, v in ours["rows"] if v is not None and v == v]
@@ -141,6 +153,11 @@ try:
             page.mouse.move(*mid)
             page.wait_for_timeout(300)
             check("pointing at the line marks the profile", abs((cur(page, "s.point") or -99) - s["n"] * 0.4) < s["n"] * 0.08, f"{cur(page, 's.point')} of {s['n']}")
+            page.mouse.move(mid[0] + 45, mid[1])
+            page.wait_for_timeout(300)
+            check("no box covers the name of the section", page.locator(".maplibregl-popup").count() == 0)
+            page.mouse.move(*mid)
+            page.wait_for_timeout(300)
             page.screenshot(path=os.path.join(OUT, "section-wide.png"))
             # name, second section drawn from the right bank to the left, list
             page.fill("#xs-name", "Bridge site A")
@@ -244,6 +261,22 @@ try:
                 check(f"no page errors ({name})", not page.errors, "; ".join(page.errors[:2]))
                 page.context.close()
 
+        if want("problems"):
+            page = visit("#map=9/33.2/-96.9")
+            for number, words in (("1278534", "smaller than the 100-year flow"), ("15259072", "may be too small or missing here")):
+                page.fill("#search", number)
+                page.wait_for_selector("#search-results .res", timeout=30000)
+                page.click("#search-results .res")
+                try:
+                    page.wait_for_function(f"document.querySelector('#details')?.innerText.includes({json.dumps(words)})", timeout=120000)
+                    ok = True
+                except Exception:
+                    ok = False
+                check(f"the stream panel warns: {words}", ok, page.inner_text("#details")[:80].replace("\n", " "))
+                page.screenshot(path=os.path.join(OUT, f"problem-{number}.png"))
+            check("no page errors (problems)", not page.errors, "; ".join(page.errors[:2]))
+            page.context.close()
+
         if want("flows"):
             page = visit("#map=10.4/46.85/-96.80")
             page.wait_for_function("FLOW.byReach && marked.size > 0", timeout=30000)
@@ -266,7 +299,8 @@ try:
             page.wait_for_selector("#usa a", timeout=20000)
             page.wait_for_timeout(800)
             check("the validation page draws its map and tables", page.locator("#usa a").count() > 3000 and page.locator(".cmp").count() >= 6, f"{page.locator('#usa a').count()} gauges, {page.locator('.cmp').count()} tables")
-            page.screenshot(path=os.path.join(OUT, "validation.png"), full_page=True)
+            check("the validation page has everything once", page.locator("h1").count() == 1 and page.locator("#usa svg").count() == 1)
+            whole(page, "validation")
             page.set_viewport_size({"width": 390, "height": 844})
             fits(page, "validation on a phone", 390)
             page.screenshot(path=os.path.join(OUT, "validation-phone.png"))
@@ -282,6 +316,12 @@ try:
             text = page.inner_text("#dock")
             check("USGS down: said so, coarse preview, no levels, no files", "did not answer" in text and cur(page, "s.rough") and "our estimate: about" not in text.lower() and page.is_disabled("[data-files]") and "dry" not in page.inner_text(".xs-chart"))
             page.screenshot(path=os.path.join(OUT, "section-usgs-down.png"))
+            page.blocked.append("photon.komoot.io")
+            page.fill("#search", "weber")
+            page.wait_for_selector("#search-results .res", timeout=20000)
+            check("place service down: rivers and watersheds are still found", "Weber River" in page.inner_text("#search-results"))
+            page.fill("#search", "")
+            page.keyboard.press("Escape")
             page.blocked = ["hazards.fema.gov"]
             page.click("[data-again]")
             page.wait_for_function("window.__nfmSection.section.cur?.state === 'ready' && window.__nfmSection.section.cur.fema", timeout=200000)

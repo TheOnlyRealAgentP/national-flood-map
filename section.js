@@ -441,6 +441,11 @@ window.nfmTool = (e) => {
   if (!s || s === section.cur) return !!s;
   openSection(s); return true;
 };
+/** Is a place on screen so close to a section that a box there would cover its line or name? */
+window.nfmNearSection = (at) => section.list.some((s) => {
+  const p = map.project(s.a), q = map.project(s.b), dx = q.x - p.x, dy = q.y - p.y, t = Math.max(0, Math.min(1, ((at.x - p.x) * dx + (at.y - p.y) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(p.x + t * dx - at.x, p.y + t * dy - at.y) < 90;
+});
 // app.js calls this once the map exists
 window.nfmReady = () => {
   loadSections();
@@ -449,7 +454,7 @@ window.nfmReady = () => {
     const s = section.cur; if (!s?.st || !s.plot?.x) return;
     const p = map.project(s.a), q = map.project(s.b), dx = q.x - p.x, dy = q.y - p.y, t = ((e.point.x - p.x) * dx + (e.point.y - p.y) * dy) / (dx * dx + dy * dy || 1);
     const near = t >= 0 && t <= 1 && Math.hypot(p.x + t * dx - e.point.x, p.y + t * dy - e.point.y) < 14;
-    if (near) { section.overMap = true; document.body.classList.add('on-section'); pointAt(s, Math.round(t * (s.st.length - 1))); } else if (section.overMap) { section.overMap = false; document.body.classList.remove('on-section'); pointAt(s, null); }
+    if (near) { section.overMap = true; pointAt(s, Math.round(t * (s.st.length - 1))); } else if (section.overMap) { section.overMap = false; pointAt(s, null); }
   });
 };
 document.addEventListener('keydown', (e) => {
