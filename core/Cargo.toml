@@ -1,0 +1,15 @@
+[package]
+name = "nfm-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Calculations of the National Flood Map: cross-section stations, flooded widths and estimated water levels"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true

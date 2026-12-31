@@ -361,3 +361,13 @@ dialog.intro p { color: var(--text-2); margin: 0 0 12px; }
   #btn-share { display: none; }
   dialog.sheet { width: 100vw; max-width: 100vw; max-height: 100vh; height: 100vh; margin: 0; border-radius: 0; }
 }
+
+/* cross sections */
+.xs svg { width: 100%; height: auto; }
+.xs .ground { fill: none; stroke: currentColor; stroke-width: 1.8; }
+.xs .wl { stroke: #2a78d6; stroke-width: 1.8; stroke-dasharray: 5 3; }
+.xs .str { stroke: #2a78d6; stroke-width: 1; opacity: .5; }
+.xs .wlt { fill: #2a78d6; font-size: 10px; font-weight: 600; }
+#btn-section[aria-pressed="true"] { outline: 2px solid #eb6834; }
+.panel.right:has(.xs) { width: min(700px, calc(100vw - 24px)); }
+@media (max-width: 760px) { .panel.right:has(.xs) { width: auto; } .xs + .tbl { font-size: 11px; } }

@@ -5,3 +5,4 @@ __pycache__/
 *.partial
 .env
 node_modules/
+core/target/

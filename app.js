@@ -8,7 +8,8 @@
  */
 'use strict';
 
-const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
+// a local copy reads dist/; add ?hosted to use the published data instead
+const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname) && !new URLSearchParams(location.search).has('hosted');
 const CONFIG = {
   // big files: Hugging Face dataset (resolve/main serves range requests with CORS)
   dataBase: LOCAL ? new URL('dist/', location.href).href
@@ -418,6 +419,7 @@ function initMap() {
   map.on('mouseout', () => hoverPopup.remove());
   const clickPopup = new maplibregl.Popup({ closeButton: true, offset: 6, maxWidth: '260px' });
   map.on('click', async (e) => {
+    if (window.nfmTool?.(e)) return; // the cross-section tool takes the click
     const reach = state.streams && pickReach(e.point);
     if (reach) { selectReach(reach); return; }
     const huc = map.queryRenderedFeatures(e.point, { layers: ['huc8-hit'] })[0];
