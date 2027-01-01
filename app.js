@@ -559,9 +559,9 @@ function renderMiniLegend() {
   }
   const ramp = RAMP[themeKey()];
   const shown = PERIODS.filter((p) => state.enabled.has(p));
-  el.innerHTML = `<div><strong>Flood extent</strong> · most frequent flood reaching each place</div>
+  el.innerHTML = `<div><strong>Flood extent</strong> · most frequent flood, in years</div>
     <div class="bar">${shown.map((p) => `<span style="background:${ramp[PERIODS.indexOf(p)]}" title="${p}-year"></span>`).join('')}</div>
-    <div class="lab">${shown.map((p) => `<span>${p}</span>`).join('')}</div><div style="text-align:right">years</div>`;
+    <div class="lab each">${shown.map((p) => `<span>${p}</span>`).join('')}</div>`;
 }
 
 function setLeftCollapsed(c) {

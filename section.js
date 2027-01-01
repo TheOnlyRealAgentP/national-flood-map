@@ -284,7 +284,7 @@ function renderDock() {
   const facing = s.flow > 0 ? 'Looking downstream' : s.flow < 0 ? 'Looking upstream' : 'Direction of flow not known';
   d.innerHTML = `<div class="dock-head">
       <div class="xs-tabs" role="group" aria-label="Sections">${section.list.map((q, i) => (q === s ? `<label class="on" title="Click to rename"><b>${i + 1}</b><input id="xs-name" value="${esc(q.name)}" size="${Math.max(5, Math.min(26, q.name.length))}" maxlength="60" aria-label="Name of this section"></label>` : `<button data-id="${q.id}"><b>${i + 1}</b> ${esc(q.name)}</button>`)).join('')}
-        <button class="xs-new" data-new title="Add a section">+ New</button></div>
+        <button class="xs-new" data-new title="Add a section" aria-label="Add a section">+<span> New</span></button></div>
       <div class="dock-tools">
         <div class="menu-wrap"><button class="btn" data-files aria-label="Download" aria-haspopup="true" aria-expanded="false" ${s.state === 'ready' ? '' : 'disabled'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 17v3h16v-3"/></svg><span>Download</span></button><div class="menu up" id="xs-menu" hidden></div></div>
         <button class="btn" data-unit title="Switch units">${u === 'ft' ? 'ft' : 'm'}</button>

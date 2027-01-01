@@ -45,7 +45,7 @@ const flowCols = (first) => [
   { head: 'Middle value', short: 'Middle', text: (r) => r.s.median.toFixed(2), sort: (r) => r.s.median, width: 8.5 },
   { head: 'Within a factor of 2', short: 'Within 2×', text: (r) => `${r.s.within2}%`, sort: (r) => r.s.within2, width: 10 },
   { head: 'Below half', text: (r) => `${r.s.below}%`, sort: (r) => r.s.below, width: 8 },
-  { head: 'Above double', text: (r) => `${r.s.above}%`, sort: (r) => r.s.above, width: 8.5 },
+  { head: 'Above double', short: 'Above 2×', text: (r) => `${r.s.above}%`, sort: (r) => r.s.above, width: 8.5 },
 ];
 const get = (f) => fetch(f).then((r) => { if (!r.ok) throw new Error(f); return r.json(); });
 

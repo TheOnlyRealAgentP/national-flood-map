@@ -256,7 +256,8 @@ dialog.sheet::backdrop { background: rgba(0,0,0,.35); }
 .maplibregl-ctrl-group { background: var(--surface) !important; border: 1px solid var(--border); box-shadow: var(--shadow) !important; }
 .maplibregl-ctrl-group button + button { border-top-color: var(--border) !important; }
 :root[data-theme="dark"] .maplibregl-ctrl-icon, .dark-map .maplibregl-ctrl-icon { filter: invert(1); }
-.maplibregl-ctrl-attrib { background: color-mix(in srgb, var(--surface) 85%, transparent) !important; color: var(--text-2); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .maplibregl-ctrl-icon { filter: invert(1); } }
+.maplibregl-ctrl-attrib { background: color-mix(in srgb, var(--surface) 85%, transparent) !important; color: var(--text-2) !important; }
 .maplibregl-ctrl-attrib a { color: var(--text-2) !important; }
 .maplibregl-ctrl-scale { background: color-mix(in srgb, var(--surface) 80%, transparent); color: var(--text); border-color: var(--text-2); }
 .maplibregl-popup-content { background: var(--surface); color: var(--text); border-radius: 8px; box-shadow: var(--shadow); padding: 8px 10px; font-size: 12px; }
@@ -294,6 +295,7 @@ dialog.sheet::backdrop { background: rgba(0,0,0,.35); }
 .mini-legend .bar { display: flex; height: 10px; width: 210px; border-radius: 3px; overflow: hidden; margin: 4px 0 3px; }
 .mini-legend .bar span { flex: 1; }
 .mini-legend .lab { display: flex; justify-content: space-between; width: 210px; font-variant-numeric: tabular-nums; }
+.mini-legend .each span { flex: 1; text-align: center; }
 .loading {
   position: absolute; top: 0; left: 0; right: 0; height: 2px; z-index: 15; overflow: hidden; pointer-events: none;
 }
@@ -360,8 +362,9 @@ dialog.intro p { color: var(--text-2); margin: 0 0 12px; }
   .legend li { padding: 6px 0; }
   .huc-list li button { padding: 10px 4px; }
   .panel.left .collapse, .fab { display: none !important; }
-  .mini-legend { left: 10px; bottom: 40px; padding: 6px 8px; }
-  .mini-legend .bar, .mini-legend .lab { width: 170px; }
+  .mini-legend { left: 10px; bottom: 40px; padding: 6px 8px; z-index: 8; } /* a panel lies above it */
+  #export-menu { position: fixed; top: 52px; left: auto; right: 8px; width: min(300px, calc(100vw - 16px)); }
+  .mini-legend .bar, .mini-legend .lab { width: 210px; }
   .panel.left.collapsed { display: block; }
   #rp-range { height: 32px; }
 }
@@ -428,8 +431,8 @@ html[style*="--left-w: 0px"] .dock { left: 12px; }
 .xs-side .tbl { font-size: 12.5px; margin: 0; }
 .xs-side .tbl td { vertical-align: baseline; }
 .xs-side .tbl b { white-space: nowrap; }
-.xs-ours label { white-space: nowrap; cursor: pointer; }
-.xs-ours input { accent-color: var(--accent); margin: 0 4px 0 0; vertical-align: -1px; }
+.xs-ours label, .xs-stage label { white-space: nowrap; cursor: pointer; }
+.xs-ours input, .xs-stage input { accent-color: var(--accent); margin: 0 4px 0 0; vertical-align: -1px; }
 .xs-ours .why { color: var(--muted); font-size: 12px; }
 .xs-side details { margin-top: 10px; }
 .xs-side summary { cursor: pointer; color: var(--accent-ink); font-weight: 500; }
@@ -470,7 +473,9 @@ html[style*="--left-w: 0px"] .dock { left: 12px; }
   .xs-picks { width: 100%; margin: 0; }
   .xs-picks select { flex: 1; min-width: 0; height: 36px; font-size: 14px; }
   .xs-tabs button, .xs-tabs label.on { height: 40px; }
-  .xs-tabs label.on input { height: 32px; font-size: 16px; max-width: 46vw; } .dock-tools .btn, .dock-tools .icon-btn { height: 40px; }
+  .xs-tabs label.on input { height: 32px; font-size: 16px; max-width: 32vw; }
+  .xs-tabs .xs-new { position: sticky; right: 0; min-width: 40px; font-size: 22px; line-height: 1; background: var(--surface); } .xs-tabs .xs-new span { display: none; }
+  .dock-tools .btn, .dock-tools .icon-btn { height: 40px; }
   .has-dock .maplibregl-ctrl-bottom-right { bottom: calc(var(--dock-h) + 2px); }
   .menu.up { position: fixed; left: 8px; right: 8px; bottom: 8px; width: auto; }
   .xs-end { width: 28px; height: 28px; }
