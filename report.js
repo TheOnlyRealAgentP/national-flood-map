@@ -11,7 +11,7 @@ const report = { s: null, html: '', picture: null, turn: 0 };
 async function mapPicture(s, aspect) {
   const canvas = map.getCanvas(), was = { center: map.getCenter(), zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch(), theme: state.theme, fema: state.fema, terrain: state.terrain };
   const cw = canvas.clientWidth, ch = canvas.clientHeight, W = Math.min(cw, ch * aspect), H = W / aspect, mid = [(s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2], cos = Math.cos(mid[1] * Math.PI / 180);
-  const dx = Math.abs(s.a[0] - s.b[0]) * M_LON * cos, dy = Math.abs(s.a[1] - s.b[1]) * M_LAT, each = Math.max(dx / (0.4 * W), dy / (0.62 * H), 0.8); // metres in a pixel
+  const [mx, my] = degreeAt(mid[1]), dx = Math.abs(s.a[0] - s.b[0]) * mx, dy = Math.abs(s.a[1] - s.b[1]) * my, each = Math.max(dx / (0.4 * W), dy / (0.62 * H), 0.8); // metres in a pixel
   const zoom = Math.max(FEMA_ZOOM, Math.min(16.5, Math.log2(cos * 40075016.7 / (512 * each))));
   try {
     Object.assign(state, { theme: 'light', fema: true }); if (was.terrain) map.setTerrain(null);

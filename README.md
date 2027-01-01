@@ -67,6 +67,8 @@ python build/odd500.py DIR                        # marks 500-year flows that ca
 python build/levels_check.py CHOSEN SCORED LOG    # data/levels-check.json
 python tests/section_check.py --out DIR           # browser, live services
 python tests/export_check.py DIR                  # the files, read by ezdxf and PROJ
+node tests/lengths_check.js | python tests/lengths_check.py   # distances, areas and stations against PROJ's geodesics
+python tests/lengths_ui.py --out DIR              # the stations in every file end at the section's length
 python tests/regions_check.py --out DIR           # what is said about flows from two sources
 python tests/ras_check.py DIR/ras3/expected.json test.g01   # after an import into HEC-RAS
 ```

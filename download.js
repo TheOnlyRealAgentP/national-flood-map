@@ -29,10 +29,7 @@ function viewRing() {
   }
   return [[free.l, free.t], [free.r, free.t], [free.r, free.b], [free.l, free.b]].map(([x, y]) => { const c = map.unproject([x - box.left, y - box.top]); return [c.lng, c.lat]; });
 }
-function ringSize(ring) { // m2 on the sphere that fits the middle latitude
-  const la = ring.reduce((s, p) => s + p[1], 0) / ring.length, k = M_LON * Math.cos(la * Math.PI / 180); let a = 0;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) a += (ring[j][0] * ring[i][1] - ring[i][0] * ring[j][1]); return Math.abs(a / 2) * k * M_LAT;
-}
+
 /** The watershed that is open, or else the one in the middle of the map. */
 function shedHere() {
   let h = state.selectedHuc;
@@ -171,8 +168,8 @@ function drawGet() {
   const view = viewRing(), big = tooLarge(view), c = get.shed, pick = (v, off, title, more) => `<label class="pick ${off ? 'off' : ''}"><input type="radio" name="get-area" value="${v}" ${get.area === v ? 'checked' : ''} ${off ? 'disabled' : ''}><span><b>${title}</b><small>${more}</small></span></label>`;
   openDetails(`<div class="get"><div class="kicker">Download</div><h2>Flood areas for GIS</h2>
     <fieldset><legend>Area</legend>
-      ${pick('view', big, 'What the map shows', big ? 'Too large. Zoom in, or take the watershed.' : areaText(ringSize(view)))}
-      ${pick('drawn', !get.ring, 'An area I draw', get.ring ? `${areaText(ringSize(get.ring))}, ${get.ring.length} corners` : 'Not drawn yet')}
+      ${pick('view', big, 'What the map shows', big ? 'Too large. Zoom in, or take the watershed.' : areaText(areaInside(view)))}
+      ${pick('drawn', !get.ring, 'An area I draw', get.ring ? `${areaText(areaInside(get.ring))}, ${get.ring.length} corners` : 'Not drawn yet')}
       <button class="btn" data-draw>${get.ring ? 'Draw again' : 'Draw on the map'}</button>
       ${c ? pick('shed', false, `Watershed ${esc(c.n)}`, `${c.h}, ${uArea(c.a)}`) : ''}</fieldset>
     <fieldset><legend>Floods</legend><div class="chips">${PERIODS.map((p) => `<label><input type="checkbox" name="get-flood" value="${p}" ${get.floods.has(p) ? 'checked' : ''}><span>${p}-year</span></label>`).join('')}</div></fieldset>
@@ -233,7 +230,7 @@ async function makeFiles() {
     const texts = [], list = [];
     for (const f of formats) { list.push([f.ends.map((e) => base + e).concat(f.k === 'shp' ? [`${base}.prj`, `${base}.cpg`] : []).join(', '), `${f.name}, one feature for each flood. ${f.n < 2 ? system.name : plain4.name}.`]); if (f.k === 'shp') texts.push([`${base}.prj`, system.wkt], [`${base}.cpg`, 'UTF-8']); }
     if (streams) { texts.push(['streams.csv', streams.text]); list.push(['streams.csv', `${fmt(streams.sum.all)} stream reach${streams.sum.all === 1 ? '' : 'es'} with flow, height of the water above the model's bed, flooded area and gauge check.`]); }
-    const where = shed ? `Watershed ${shed.h}, ${shed.n}, ${areaText(shed.a * 1e6)}.` : `${areaText(ringSize(ring))}. Corners (longitude, latitude): ${ring.map((p) => p.map((v) => v.toFixed(6)).join(', ')).join('; ')}.`;
+    const where = shed ? `Watershed ${shed.h}, ${shed.n}, ${areaText(shed.a * 1e6)}.` : `${areaText(areaInside(ring))}. Corners (longitude, latitude): ${ring.map((p) => p.map((v) => v.toFixed(6)).join(', ')).join('; ')}.`;
     texts.push(['README.txt', readme({ title, areaText: where, system, floods, traced: found, sum: streams?.sum, sheds: shed ? [shed] : (streams?.sheds || []), regions: streams?.regions || [], files: list, when })]);
     const done = answer('blob'); w.postMessage({ do: 'write', base, texts, formats: formats.map((f) => { const s = f.n < 2 ? system : plain4; return [f.n, f.ends, s.plane, f.n === 3 ? [...words(s), ...colors] : words(s)]; }) });
     const { blob, files } = await done; if (!here()) return;
@@ -289,7 +286,7 @@ function crossed(ring) {
 }
 function drawBar() {
   const n = get.drawing.length, wrong = n > 2 && (tooLarge(get.drawing) ? 'Too large. Undo the last corner.' : crossed(get.drawing) ? 'The outline crosses itself. Go on, or undo a corner.' : ''), bar = $('#draw-bar'); bar.hidden = false;
-  bar.innerHTML = `<p>${wrong || (n > 2 ? areaText(ringSize(get.drawing)) : 'Click the corners of the area')}</p>
+  bar.innerHTML = `<p>${wrong || (n > 2 ? areaText(areaInside(get.drawing)) : 'Click the corners of the area')}</p>
     <button class="btn" data-undo ${n ? '' : 'disabled'}>Undo</button><button class="btn" data-off>Cancel</button><button class="btn primary" data-done ${n > 2 && !wrong ? '' : 'disabled'}>Done</button>`;
   $('[data-undo]', bar).onclick = () => { get.drawing.pop(); showArea(); drawBar(); }; $('[data-off]', bar).onclick = () => endDrawing(false); $('[data-done]', bar).onclick = () => endDrawing(true);
 }
@@ -304,7 +301,7 @@ window.nfmPanel = () => { if (!getOpen()) stopWork(); if (map?.isStyleLoaded()) 
 window.nfmMoved = () => {
   if (!getOpen() || get.drawing) return;
   const el = $('#details [name=get-area][value=view]'), ring = viewRing(), big = tooLarge(ring);
-  el.disabled = big; el.closest('.pick').classList.toggle('off', big); el.nextElementSibling.lastElementChild.textContent = big ? 'Too large. Zoom in, or take the watershed.' : areaText(ringSize(ring));
+  el.disabled = big; el.closest('.pick').classList.toggle('off', big); el.nextElementSibling.lastElementChild.textContent = big ? 'Too large. Zoom in, or take the watershed.' : areaText(areaInside(ring));
   if (get.area === 'view') { get.reset(); showArea(); zoneName(); if (big) $('#details [data-make]').disabled = true; }
 };
 window.nfmGet = openGet;

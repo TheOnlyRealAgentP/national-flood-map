@@ -2,20 +2,15 @@
 'use strict';
 
 const ruler = { on: false, pts: [] };
-/** Metres in a degree of longitude and of latitude at a latitude, on the ellipsoid (GRS 80). */
-const degreeAt = (lat) => { const f = lat * Math.PI / 180, w = 1 - 0.00669438002 * Math.sin(f) ** 2, k = 6378137 * Math.PI / 180; return [k * Math.cos(f) / Math.sqrt(w), k * (1 - 0.00669438002) / w ** 1.5]; };
-/** Good to 0.01% up to about 50 miles; longer lines are cut into pieces. */
-function spanOf(a, b) { const n = Math.ceil(Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) / 0.5) || 1; let s = 0; for (let i = 0; i < n; i++) { const [x, y] = degreeAt(a[1] + (b[1] - a[1]) * (i + 0.5) / n); s += Math.hypot((b[0] - a[0]) / n * x, (b[1] - a[1]) / n * y); } return s; }
-function areaInside(p) { const la = p.reduce((s, q) => s + q[1], 0) / p.length, [x, y] = degreeAt(la); let s = 0; for (let i = 0, j = p.length - 1; i < p.length; j = i++) s += (p[j][0] - p[0][0]) * (p[i][1] - p[0][1]) - (p[i][0] - p[0][0]) * (p[j][1] - p[0][1]); return Math.abs(s / 2) * x * y; }
 const rulerShape = () => {
   const p = ruler.pts, f = (geometry, properties = {}) => ({ type: 'Feature', properties, geometry });
   return { type: 'FeatureCollection', features: [...(p.length > 2 ? [f({ type: 'Polygon', coordinates: [[...p, p[0]]] })] : []), ...(p.length > 1 ? [f({ type: 'LineString', coordinates: p }, { line: true })] : []),
-    ...p.map((q) => f({ type: 'Point', coordinates: q }, { dot: true })), ...p.slice(1).map((q, i) => f({ type: 'Point', coordinates: [(q[0] + p[i][0]) / 2, (q[1] + p[i][1]) / 2] }, { text: lengthText(spanOf(p[i], q)) }))] }; // each length stands in the middle of its piece
+    ...p.map((q) => f({ type: 'Point', coordinates: q }, { dot: true })), ...p.slice(1).map((q, i) => f({ type: 'Point', coordinates: [(q[0] + p[i][0]) / 2, (q[1] + p[i][1]) / 2] }, { text: lengthText(metres(p[i], q)) }))] }; // each length stands in the middle of its piece
 };
 const lengthText = (m) => (isUS() ? (m * FT < 5280 ? `${fmt(m * FT)} ft` : `${fmt(m / 1609.344, 2)} mi`) : m < 1000 ? `${fmt(m, m < 10 ? 1 : 0)} m` : `${fmt(m / 1000, 2)} km`);
 function drawRuler() {
   map.getSource('ruler')?.setData(rulerShape()); if (!ruler.on) return;
-  const bar = $('#draw-bar'), p = ruler.pts, all = p.slice(1).reduce((s, q, i) => s + spanOf(p[i], q), 0); bar.hidden = false;
+  const bar = $('#draw-bar'), p = ruler.pts, all = p.slice(1).reduce((s, q, i) => s + metres(p[i], q), 0); bar.hidden = false;
   bar.innerHTML = `<p aria-live="polite">${p.length < 2 ? (p.length ? 'Click the next point' : 'Click where to start measuring') : `<b>${lengthText(all)}</b>${p.length > 2 ? (crossed(p) ? ', the area crosses itself' : `, area ${areaText(areaInside(p))}`) : ''}`}</p>
     <button class="btn" data-back ${p.length ? '' : 'disabled'}>Undo</button><button class="btn" data-again ${p.length ? '' : 'disabled'}>Start over</button><button class="btn primary" data-end>Close</button>`;
   $('[data-back]', bar).onclick = () => { ruler.pts.pop(); drawRuler(); }; $('[data-again]', bar).onclick = () => { ruler.pts = []; drawRuler(); }; $('[data-end]', bar).onclick = () => setRuler(false);

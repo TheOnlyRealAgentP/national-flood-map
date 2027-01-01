@@ -6,7 +6,9 @@
 
 const FT = 1 / 0.3048;            // feet in a metre
 const USFT = 3937 / 1200;         // US survey feet in a metre
-const M_LON = 111320, M_LAT = 110950; // metres in a degree, good enough to lay out a line
+/** Metres in a degree of longitude and of latitude at a latitude, on the ellipsoid (WGS 84; GRS 80 is the same here).
+ *  The one place for it in JavaScript. Stations of a section come from the same formula in core/src/lib.rs. */
+const degreeAt = (lat) => { const E2 = 0.0066943799901413, f = lat * Math.PI / 180, w = 1 - E2 * Math.sin(f) ** 2, k = 6378137 * Math.PI / 180; return [k * Math.cos(f) / Math.sqrt(w), k * (1 - E2) / w ** 1.5]; };
 const DEP = 'https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer';
 const NFHL = 'https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer';
 const RULES = {
@@ -117,8 +119,18 @@ async function stagesOf(reach) {
 }
 
 /* ---------------------------------------------------------------- lines */
-const metres = (a, b) => Math.hypot((b[0] - a[0]) * M_LON * Math.cos((a[1] + b[1]) / 2 * Math.PI / 180), (b[1] - a[1]) * M_LAT);
-const moved = ([lo, la], east, north) => [lo + east / (M_LON * Math.cos(la * Math.PI / 180)), la + north / M_LAT];
+/** Distance; long lines in pieces of at most a fifth of a degree. */
+function metres(a, b) {
+  const n = Math.ceil(Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) / 0.2) || 1, X = (b[0] - a[0]) / n, Y = (b[1] - a[1]) / n; let s = 0;
+  for (let i = 0; i < n; i++) { const [x, y] = degreeAt(a[1] + Y * (i + 0.5)); s += Math.hypot(X * x, Y * y); } return s;
+}
+/** Area inside a ring (m2): the sum over its sides of longitude times the area of a square degree, Simpson along each side. */
+function areaInside(ring) {
+  const square = (lat) => { const [x, y] = degreeAt(lat); return x * y; }; let s = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const a = ring[j][0] - ring[0][0], b = ring[i][0] - ring[0][0], u = ring[j][1], v = ring[i][1]; s += (v - u) / 6 * (a * square(u) + 2 * (a + b) * square((u + v) / 2) + b * square(v)); }
+  return Math.abs(s);
+}
+const moved = ([lo, la], east, north) => { const la2 = la + north / degreeAt(la)[1], [x, y] = degreeAt((la + la2) / 2); return [lo + east / x, la + north / y]; };
 function along(a, b, spacing) {
   const n = Math.max(2, Math.min(3000, Math.ceil(metres(a, b) / spacing) + 1));
   return Array.from({ length: n }, (_, i) => [a[0] + (b[0] - a[0]) * i / (n - 1), a[1] + (b[1] - a[1]) * i / (n - 1)]);
@@ -188,7 +200,7 @@ async function groundSource(p) {
   const s = d.samples?.[0], a = s?.attributes || {};
   if (!s) throw new Error('no answer about the ground data');
   const day = (v) => (/^\d{8}$/.test(String(v || '')) ? `${String(v).slice(0, 4)}-${String(v).slice(4, 6)}-${String(v).slice(6)}` : null);
-  const res = s.resolution < 0.01 ? s.resolution * M_LAT : s.resolution;
+  const res = s.resolution < 0.01 ? s.resolution * degreeAt(40)[1] : s.resolution;
   return { res, from: day(a.StartDate) || (a.AcquisitionDate ? new Date(a.AcquisitionDate).toISOString().slice(0, 10) : null), to: day(a.EndDate), project: a.Name || a.title || '' };
 }
 /** Quick, coarse ground from the tiles that also shade the map; only to show something while USGS works. */
@@ -227,7 +239,7 @@ const partsOf = (g) => (g.type === 'LineString' ? [g.coordinates] : g.coordinate
 const reachOf = (p) => ({ id: p.id, n: p.n || '', h: p.h, o: p.o });
 /** Largest stream that the line crosses, from the tiles on screen: { t (0 at a, 1 at b), east, north, reach }. */
 function crossing(a, b) {
-  const k = Math.cos(a[1] * Math.PI / 180) * M_LON, m = M_LAT, X = (b[0] - a[0]) * k, Y = (b[1] - a[1]) * m;
+  const [k, m] = degreeAt((a[1] + b[1]) / 2), X = (b[0] - a[0]) * k, Y = (b[1] - a[1]) * m;
   let best = null;
   for (const f of map.querySourceFeatures('streams', { sourceLayer: 'streams' })) for (const l of partsOf(f.geometry)) for (let i = 1; i < l.length; i++) {
     const px = (l[i - 1][0] - a[0]) * k, py = (l[i - 1][1] - a[1]) * m, dx = (l[i][0] - l[i - 1][0]) * k, dy = (l[i][1] - l[i - 1][1]) * m;
@@ -243,7 +255,7 @@ const leftFirst = (a, b, east, north) => (b[0] - a[0]) * Math.cos(a[1] * Math.PI
 
 /** Ends of a line at right angles to a reach, long enough to leave the largest mapped flood on both sides. */
 async function squareTo(lngLat, feature) {
-  const k = Math.cos(lngLat.lat * Math.PI / 180) * M_LON, m = M_LAT, at = (q) => [(q[0] - lngLat.lng) * k, (q[1] - lngLat.lat) * m];
+  const [k, m] = degreeAt(lngLat.lat), at = (q) => [(q[0] - lngLat.lng) * k, (q[1] - lngLat.lat) * m];
   let best = null;
   for (const l of partsOf(feature.geometry)) for (let i = 1; i < l.length; i++) {
     const [ax, ay] = at(l[i - 1]), [bx, by] = at(l[i]), dx = bx - ax, dy = by - ay;
@@ -293,7 +305,7 @@ async function readFema(s, c) {
     link: `https://msc.fema.gov/portal/search?AddressQuery=${encodeURIComponent(`${c[0].toFixed(5)}, ${c[1].toFixed(5)}`)}`, near: [],
   };
   // nearest point of each of FEMA's section lines to the stream here, as metres east and north
-  const k = Math.cos(c[1] * Math.PI / 180) * M_LON, at = (p) => [(p[0] - c[0]) * k, (p[1] - c[1]) * M_LAT];
+  const [k, m] = degreeAt(c[1]), at = (p) => [(p[0] - c[0]) * k, (p[1] - c[1]) * m];
   const cutsHere = (cuts.features || []).filter((f) => f.attributes.WSEL_REG > -1000 && f.geometry?.paths).map((f) => {
     let best = null;
     for (const l of f.geometry.paths) for (let i = 1; i < l.length; i++) {
@@ -308,7 +320,7 @@ async function readFema(s, c) {
   if (same[0].d < 15) { out.near = [{ ...same[0], where: 'here' }]; return out; }
   if (!s.flow) { out.near = [{ ...same[0], where: '' }]; return out; }
   // downstream is square to the line: to the right bank's side turned by 90 degrees
-  const X = (s.b[0] - s.a[0]) * k * s.flow, Y = (s.b[1] - s.a[1]) * M_LAT * s.flow, down = (p) => p[0] * -Y + p[1] * X > 0;
+  const X = (s.b[0] - s.a[0]) * k * s.flow, Y = (s.b[1] - s.a[1]) * m * s.flow, down = (p) => p[0] * -Y + p[1] * X > 0;
   const below = same.find((f) => down(f.p)), up = same.find((f) => !down(f.p));
   if (up && below && up.level < below.level - 0.03) out.near = [{ ...same[0], where: '' }]; // a bend can fool the test; then name only the nearest
   else out.near = [up && { ...up, where: 'upstream' }, below && { ...below, where: 'downstream' }].filter(Boolean);
