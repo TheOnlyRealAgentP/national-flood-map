@@ -911,9 +911,11 @@ function showReach(p) {
     + kv(rows) + (site ? `<dl class="kv"><dt>USGS gauge</dt><dd>${site}</dd></dl>` : '')
     + `<div class="section-title">Peak flow by return period</div>` + lineChart(pts, flowUnit(), theirs)
     + `<p class="${check && check.fit !== 'ok' ? 'xs-box warn' : 'note'}" data-flow>${esc(flowText(p.id, p.g))} <a href="validation.html">How good is this map?</a></p>`
+    + (regionText(p, PERIODS, p.stage) ? `<p class="xs-box warn" data-region>${esc(regionText(p, PERIODS, p.stage))}</p>` : '')
     + table(['Return period', `Map, ${flowUnit()}`, ...(theirs.length ? [`USGS, ${flowUnit()}`] : []), ...(high ? [`Above bed, ${isUS() ? 'ft' : 'm'}`] : []), `Flooded, ${isUS() ? 'acres' : 'km²'}`],
       PERIODS.filter((t) => p['q' + t] != null || usgs(t) != null).map((t) => [`${t}-year`, p['q' + t] == null ? '–' : fmtSig(flowIn(p['q' + t])), ...(theirs.length ? [usgs(t) == null ? '–' : fmtSig(usgs(t))] : []), ...(high ? [high(t)] : []), wet(p['a' + t])]))
     + (p.q500 != null && p.q100 != null && p.q500 < p.q100 ? `<p class="xs-box warn">The 500-year flow here (${uFlow(p.q500)}) is smaller than the 100-year flow (${uFlow(p.q100)}). That cannot be right: the two come from different methods. Do not use the 500-year flood of this reach.</p>` : '')
+    + (p.stage?.odd ? `<p class="xs-box warn" data-odd>${esc(oddText(p.stage))}</p>` : '')
     + (NO_STAGE[p.stage?.why] ? `<p class="${p.stage.why === 4 ? 'xs-box warn' : 'note'}">${NO_STAGE[p.stage.why]}</p>` : high ? '<p class="note">Above bed: height of the water over the model’s river bed, from NOAA’s tables. For a level, make a cross section.</p>' : '')
     + (theirs.length ? `<p class="note">USGS: peak-flow statistics from the StreamStats gage service${gauge.reg ? '; flows here are regulated' : ''}.</p>` : '')
     + `<p class="note">Flooded area is counted inside this reach's own NWM catchment.</p>

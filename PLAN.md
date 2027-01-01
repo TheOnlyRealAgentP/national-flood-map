@@ -244,23 +244,39 @@ gauge on the same river; 19,926 of them are under half, 4,842 over double.
 - Hybrid watersheds: the 500-year flow is below the 100-year flow at 5,212 of 57,823 reaches (102 watersheds).
 - 24,217 reaches whose 100-year flow is beyond NOAA's table: 57% show no flood at all, against 10% of their neighbors.
 
-### Correcting the two problems (planned, not started)
+### Correcting the two problems (planned, not started; measured again 2027-01-01)
 
-*500-year flow below the 100-year flow.* The Hybrid watersheds take 2 to 100 years from CIROH's flows and only 500 years from our own LP-III fit.
-1. List the reaches: `reaches/<huc8>.csv`, `q500yr_cms < q100yr_cms` (5,212 reaches, 102 watersheds).
-2. Take the 500-year flow from the same source as the rest. Best: extend CIROH's own 2- to 100-year curve with the shape of the LP-III fit, that is
-   q500 = q100(CIROH) x q500(LP-III) / q100(LP-III). The ratio is never under 1, so the order is right everywhere, not only at the 5,212.
-3. Test on gauges before anything is mapped: 263 gauges have a 500-year value on both sides; the new flows must not be worse there.
-4. Map the 500-year flood again for the 126 Hybrid watersheds, then tiles, reach tables, stages and this page's numbers.
-Needs the FIMserv project on the other computer. Until then the page warns at each such reach and gives no 500-year level.
+*500-year flow below the 100-year flow.* 126 "Hybrid" watersheds, 109 of them in Texas, take 2 to 100 years from CIROH's flows and only
+500 years from our own LP-III fit to the NWM v3.0 retrospective. The gauges say which of the two is wrong (map / gauge, middle value):
 
-*Floods missing beyond the end of NOAA's table.* 24,217 reaches, mostly flat land in Arkansas, Louisiana and Mississippi.
-1. Sort them by cause: a table that ends too early for a plausible slope, or a flow that is too large for the stream.
-2. For the first kind, look at the reach's slope in the table's source file (`src_full_crosswalked`). Very small slopes give almost no flow at any stage;
-   NOAA sets a floor for them. A table with a corrected slope is a new model result, so it must be marked as ours, not NOAA's.
-3. Do not extend a table by its last two points: the stage would be a guess of tens of feet.
-4. Test against FEMA's sections in ten such watersheds, chosen before looking, before anything is mapped again.
-Until then the page says at each such reach that the flood may be too small or missing.
+| | 2 | 5 | 10 | 25 | 50 | 100 | 500 years |
+|---|---|---|---|---|---|---|---|
+| Hybrid, 242 gauges (500 years: 234) | 0.53 | 0.64 | 0.62 | 0.59 | 0.53 | 0.48 | 1.05 |
+| LP-III watersheds, 28 | 1.07 | 1.13 | 1.08 | 0.96 | 0.98 | 0.94 | 0.85 |
+| CIROH watersheds, about 3,800 | 0.94 | 1.03 | 1.03 | 1.01 | 0.98 | 0.94 | |
+
+So the 2- to 100-year flows are about half of what they should be, and the 500-year flow is right in the middle. But only in the middle:
+by river region (`data/flow-regions.json`) the 500-year value runs from 0.32 (Lower Cimarron) over 1.25 (Lower Colorado) to 8.69 (Galveston Bay-San Jacinto,
+19 gauges), and on 18,667 of the 57,823 reaches (32%) it is more than 5 times the 100-year flow, on 1,328 more than 100 times. At the 285 Texas gauges
+with both flows it is at most 3.7 times. In the 45 watersheds that take all periods from the fit this hardly happens (187 of 30,176 reaches, middle 1.38).
+CIROH's flows are low in the other Texas watersheds too (51 gauges, 0.34). An earlier version of this plan scaled the 500-year flow from CIROH's 100-year
+flow. Continuing CIROH's curve to 500 years gives 0.36 to 0.40 of the gauges instead of 1.05, so that is dropped.
+1. Get the fit's 2- to 100-year values for these watersheds, and its skew on each reach.
+2. See how the fit behaves on reaches that are dry in most years: a free skew from 44 peaks can run away. Bulletin 17C (England et al., 2018,
+   https://doi.org/10.3133/tm4B5) weights it with a regional skew and sets low peaks apart. Without such a limit the fit must not be used there.
+3. Test on the 242 gauges, by river region, before anything is mapped. Take the fit only in regions where it is clearly better, not everywhere.
+4. Look at the other CIROH watersheds in Texas in the same way.
+5. Map the watersheds again, then tiles, reach tables, stages and the accuracy page.
+
+*Floods missing beyond the end of NOAA's table.* 24,217 reaches in 581 watersheds; 50 watersheds hold 81% of them, most on the flat land along the lower
+Mississippi (Big Sunflower: 80% of its reaches). In the eight worst, 93% of these reaches are of order 1 or 2, against 40% of the others. The slope in our
+reach table does not tell them apart (at most 0.00001 at 35% of both), and their flow for their area is not larger. The cause is not known yet.
+1. Look at the slope, roughness and cross section in NOAA's own table files for three of these watersheds, chosen beforehand.
+2. Do not extend a table by its last two points: the stage would be a guess of tens of feet.
+3. If NOAA's slope is the cause, a corrected table is a new model result and must be marked as ours. Test it against FEMA's sections in ten such
+   watersheds, chosen before looking, before anything is mapped again. If it does not pass, the warning stays.
+
+Until then the page warns at each such reach and gives no level.
 
 ### Downloads (2027-01-01)
 

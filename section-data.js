@@ -106,7 +106,8 @@ async function stagesOf(reach) {
       d.id.forEach((step, i) => {
         id += step; const why = d.why[i] ?? 0, cm = [], falls = [];
         if (!why) { let v = 0; for (let f = 0; f < d.floods.length; f++) { const x = d.cm[k++]; if (x === -2) falls.push(d.floods[f]); cm.push(x < 0 ? NaN : (v += x) / 100); } }
-        rows.set(id, { why, falls, stages: PERIODS.map((q) => (d.floods.includes(q) && !why ? cm[d.floods.indexOf(q)] : NaN)) });
+        const odd = d.odd500?.[i] || 0; // the 500-year flow is this many times the 100-year flow: not to be believed
+        rows.set(id, { why, falls, odd, stages: PERIODS.map((q) => (d.floods.includes(q) && !why && !(odd && q === 500) ? cm[d.floods.indexOf(q)] : NaN)) });
       });
       return rows;
     });

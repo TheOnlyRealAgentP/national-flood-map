@@ -167,7 +167,7 @@ async function rasFiles(all) {
       cuts.push('CROSS-SECTION:', ` STREAM ID: ${name}`, ' REACH ID: Main', ` STATION: ${rs}`, ` NODE NAME: ${plain(r.s.name).replace(/[,:]/g, ' ').slice(0, 40)}`, ' CUT LINE:', ...[pts[0], pts.at(-1)].map((p) => `  ${n(p[0])}, ${n(p[1])}`), ' SURFACE LINE:', ...pts.map((p) => `  ${p.map(n).join(', ')}`), 'END:');
       for (const q of r.keep) table.push([name, 'Main', rs, (r.s.st[q] * plane.k).toFixed(2), (r.s.z[q] * plane.k).toFixed(2)]);
       said.push(`${name}, river station ${rs}: ${plain(r.s.name)}, ${(r.s.st.at(-1) * USFT).toFixed(0)} ft, ${r.keep.length} points${r.error > 0.0005 ? ` of ${r.s.st.length}; largest height error of thinning ${(r.error * USFT).toFixed(2)} ft` : ''}.${r.s.flow ? '' : ' DIRECTION OF FLOW NOT KNOWN: check that left is left looking downstream.'}`,
-        ...(r.s.reach ? [`   Flow check: ${plain(flowText(r.s.reach.id))}`] : []),
+        ...(r.s.reach ? [`   Flow check: ${plain(flowText(r.s.reach.id))}`] : []), ...[regionText(r.s.reach, PERIODS, r.s.stage), oddText(r.s.stage)].filter(Boolean).map((t) => `   ${plain(t)}`),
         ...(Number.isFinite(ourLevel(r.s, 100)) ? [`   Our 100-year level: about ${(ourLevel(r.s, 100) * USFT).toFixed(1)} ft NAVD88, estimated`] : []),
         ...(r.s.fema?.near || []).map((f) => `   FEMA 1% level at its section ${f.letter}: ${(f.level * USFT).toFixed(1)} ft ${f.datum}, ${(f.d * USFT).toFixed(0)} ft ${f.where === 'here' ? '(at this line)' : f.where || 'away'}`));
     });

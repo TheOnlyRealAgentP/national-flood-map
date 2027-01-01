@@ -110,7 +110,7 @@ function ourLevels(s) {
       || (!Number.isFinite(s.bed) ? 'The flood has too few clear edges on this line to read a level from.' : s.spread > RULES.scatter ? `The edges of the floods contradict each other here: they put the river bed ${d(s.spread)} apart. No level is given.` : null);
     return { from: 'stages', why: none, notes: none ? [none] : notes, rows: floods.map((l) => {
       const t = g.stages[PERIODS.indexOf(l.p)], level = none || l.verdict === V.DRY || !Number.isFinite(t) ? NaN : s.bed + t;
-      return { p: l.p, level, stage: t, text: Number.isFinite(level) ? `about ${d(level)}` : none ? 'no level' : l.verdict === V.DRY ? 'not flooded at the stream' : g.falls?.includes(l.p) ? 'no level: the map’s numbers put it below a smaller flood' : 'no level: flow beyond NOAA’s table' };
+      return { p: l.p, level, stage: t, text: Number.isFinite(level) ? `about ${d(level)}` : none ? 'no level' : l.verdict === V.DRY ? 'not flooded at the stream' : g.odd && l.p === 500 ? 'no level: the 500-year flow cannot be right' : g.falls?.includes(l.p) ? 'no level: the map’s numbers put it below a smaller flood' : 'no level: flow beyond NOAA’s table' };
     }) };
   }
   if (g?.failed) notes.push('The model’s stages could not be read. These levels come from the ground at the flood’s edges alone.');
@@ -236,7 +236,7 @@ function sectionNotes(s) {
   ];
   if (s.fema?.near?.length) out.push(`FEMA levels: 1% annual chance (100-year) regulatory elevations at FEMA's own cross sections, from the National Flood Hazard Layer${s.fema.panel ? `, map panel ${s.fema.panel.id}${s.fema.panel.date ? `, effective ${s.fema.panel.date}` : ''}` : ''}${s.fema.letter ? `; changed by letter ${s.fema.letter.id}${s.fema.letter.date ? ` of ${s.fema.letter.date}` : ''}` : ''}.`);
   const versus = againstFema(s); if (versus) out.push(`Against FEMA: ${versus.text}`);
-  if (s.reach) out.push(`Flow check: ${flowText(s.reach.id)}`);
+  if (s.reach) out.push(`Flow check: ${flowText(s.reach.id)}`, ...[regionText(s.reach, PERIODS, s.stage), oddText(s.stage)].filter(Boolean));
   const ours = s.state === 'ready' ? ourLevels(s) : null;
   if (ours?.from === 'stages') out.push(`Our levels are estimates, NAVD88. NOAA’s HAND tables (release 4.9.9.0) give the height of the water above the model’s river bed for the map’s flow. The bed is read from the ground at the edges of all floods on both banks${Number.isFinite(s.bed) ? ` (${s.readings} readings, the middle half within ${num(s.spread)} ${section.unit})` : ''}. ${LEVEL_CHECK}`);
   else out.push(`Our levels are estimates, NAVD88, read from the ground at the two edges of each flood, and only when these agree within 2 ft. ${EDGE_CHECK}`);
@@ -343,7 +343,7 @@ function sideHtml(s) {
       + (!edges && !mine.why ? `<p class="sub">Bed read from ${s.readings} flood edges; the middle half agree within ${num(s.spread)} ${u}.</p>` : '');
   return `${s.low?.some(Boolean) ? `<div class="xs-box warn"><p>${PIT_NOTE}</p></div>` : ''}
     <h3 style="--c:${femaColor()}">FEMA’s regulatory level <span class="sub">1% (100-year), NAVD88</span></h3>${fema}
-    <h3>Our flow <span class="sub">checked at a gauge</span></h3><p class="${flow && flow.fit !== 'ok' ? 'xs-box warn' : 'sub'}" data-flow>${esc(s.reach ? flowText(s.reach.id) : 'No stream of the map crosses this line, so there is no flow to check.')}</p>
+    <h3>Our flow <span class="sub">checked at a gauge</span></h3><p class="${flow && flow.fit !== 'ok' ? 'xs-box warn' : 'sub'}" data-flow>${esc(s.reach ? flowText(s.reach.id) : 'No stream of the map crosses this line, so there is no flow to check.')}</p>${regionText(s.reach, PERIODS, s.stage) ? `<p class="xs-box warn" data-region>${esc(regionText(s.reach, PERIODS, s.stage))}</p>` : ''}${s.stage?.odd ? `<p class="xs-box warn" data-odd>${esc(oddText(s.stage))}</p>` : ''}
     <h3>Our estimate <span class="sub">${edges ? 'from the flood’s edges; often not possible' : 'from the model’s stages'}</span></h3>${ours}
     <details><summary>Sources and limits</summary>${s.levels ? sectionNotes(s).map((t) => `<p class="note">${esc(t)}</p>`).join('') : ''}</details>`;
 }

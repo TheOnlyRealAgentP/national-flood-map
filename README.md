@@ -62,9 +62,12 @@ cp target/wasm32-unknown-unknown/release/nfm_core.wasm ../lib/
 python build/spcs.py cb_2023_us_county_5m.shp     # data/spcs83.json, state plane zones
 python build/stages.py download DIR && python build/stages.py run DIR 2    # data/stages/
 python build/gauges.py DIR                        # data/gauges.json, flow-check.json, validation.json
+python build/flow_regions.py                      # data/flow-regions.json, flows by river region where they come from two sources
+python build/odd500.py DIR                        # marks 500-year flows that cannot be right, in data/stages/
 python build/levels_check.py CHOSEN SCORED LOG    # data/levels-check.json
 python tests/section_check.py --out DIR           # browser, live services
 python tests/export_check.py DIR                  # the files, read by ezdxf and PROJ
+python tests/regions_check.py --out DIR           # what is said about flows from two sources
 python tests/ras_check.py DIR/ras3/expected.json test.g01   # after an import into HEC-RAS
 ```
 

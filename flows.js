@@ -6,7 +6,8 @@
 
 const FLOW = { gauges: null, byReach: null, promise: null, failed: false };
 function loadFlows() {
-  FLOW.promise ??= Promise.all([loadJSON('data/gauges.json'), loadJSON('data/flow-check.json')]).then(([g, c]) => {
+  FLOW.promise ??= Promise.all([loadJSON('data/gauges.json'), loadJSON('data/flow-check.json'), loadJSON('data/flow-regions.json')]).then(([g, c, r]) => {
+    FLOW.regions = r.regions;
     FLOW.gauges = g.rows.map((r) => Object.fromEntries(g.cols.map((k, i) => [k, r[i]])));
     FLOW.byReach = new Map(); let id = 0;
     c.id.forEach((step, i) => { id += step; FLOW.byReach.set(id, [c.g[i], c.d[i]]); });
@@ -36,6 +37,23 @@ function flowText(id, number) {
     + (g.fit === 2 ? ` The names match, but ${g.a ? `USGS counts ${uArea(g.a / 0.386102)} of drainage area there and the map ${uArea(g.b / 0.386102)}` : 'USGS gives no drainage area to compare'}.` : '')
     + (c.fit === 'ok' ? '' : ` The flood shown for this stretch is probably too ${c.fit === 'low' ? 'small' : 'large'}.`);
 }
+
+const REGION_GAUGES = 7; // with fewer gauges a river region's middle value says little
+const times = (v) => (v >= 1.5 ? `about ${fmt(v, v < 5 ? 1 : 0)} times` : v >= 0.4 && v <= 0.57 ? 'about half of' : `about ${fmt(Math.round(v * 10) * 10)}% of`);
+/** What the gauges of the river region say about the flows of a watershed that takes them from two sources ("Hybrid":
+ *  2 to 100 years from CIROH, 500 years from our own fit). Left out where the reach has a gauge check of its own. */
+function regionText(reach, floods = PERIODS, stage = null) {
+  if (stage?.odd) floods = floods.filter((p) => p !== 500); // oddText says more about it
+  if (!reach || BY_HUC.get(reach.h)?.m !== 'Hybrid') return '';
+  const r = FLOW.regions?.[reach.h.slice(0, 4)], out = []; if (!r) return '';
+  if (r.gauges >= REGION_GAUGES && r.to100 <= 0.7 && !flowCheck(reach.id) && floods.some((p) => p <= 100)) out.push(`The 2- to 100-year flows in this river region (${r.name}) are ${times(r.to100)} what ${r.gauges} USGS gauges show. The floods are probably too small.`);
+  const v = r.by_year[500];
+  if (r.gauges500 >= REGION_GAUGES && (v <= 0.5 || v >= 2) && floods.includes(500)) out.push(`The 500-year flow in this river region is ${times(v)} what ${r.gauges500} USGS gauges show. That flood is probably too ${v < 1 ? 'small' : 'large'}.`);
+  return out.join(' ');
+}
+
+/** For a reach whose 500-year flow cannot be right because it is far too large (stage: from stagesOf). */
+const oddText = (stage) => (stage?.odd ? `The 500-year flow here is ${fmt(stage.odd)} times the 100-year flow. At USGS gauges it is hardly ever more than 5 times. The two come from different methods. Do not use the 500-year flood of this stream.` : '');
 
 /* ---------------------------------------------------------------- marks on the map */
 const flowInk = () => (isDark() ? { low: '#cf8a24', high: '#17a894' } : { low: '#b45309', high: '#00897b' });

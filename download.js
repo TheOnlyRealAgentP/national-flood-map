@@ -92,15 +92,15 @@ async function streamTable(reaches, floods) {
   const us = isUS(), q = us ? 'cfs' : 'cms', u = us ? 'ft' : 'm', a = us ? 'acres' : 'km2', r = (v, d) => (v == null || !Number.isFinite(v) ? '' : Number(v.toFixed(d)));
   const head = ['feature_id', 'name', 'huc8', 'stream_order', us ? 'length_mi' : 'length_km', 'slope', us ? 'drainage_mi2' : 'drainage_km2', 'usgs_gauge_here',
     ...floods.flatMap((p) => [`flow_${p}yr_${q}`, `water_above_bed_${p}yr_${u}`, `flooded_${p}yr_${a}`]), 'checked_at_gauge', 'map_flow_over_gauge_flow_100yr', 'flow_check', 'note'];
-  const rows = [], sum = { all: reaches.length, checked: 0, low: 0, high: 0, beyond: 0 };
+  const rows = [], sum = { all: reaches.length, checked: 0, low: 0, high: 0, beyond: 0, odd: 0 };
   for (const p of reaches.sort((x, y) => y.o - x.o || (y.da ?? 0) - (x.da ?? 0))) {
     const st = await stagesOf(p).catch(() => null), c = flowCheck(p.id), why = st?.why;
-    if (c) { sum.checked++; if (c.fit === 'low') sum.low++; if (c.fit === 'high') sum.high++; } if (why === 4) sum.beyond++;
+    if (c) { sum.checked++; if (c.fit === 'low') sum.low++; if (c.fit === 'high') sum.high++; } if (why === 4) sum.beyond++; if (st?.odd && floods.includes(500)) sum.odd++;
     rows.push([p.id, p.n, p.h, p.o, r(us ? p.L * 0.621371 : p.L, 2), r(p.s, 5), r(us ? p.da * 0.386102 : p.da, 1), p.g,
       ...floods.flatMap((t) => { const i = PERIODS.indexOf(t), h = st?.stages[i], f = p[`q${t}`], w = p[`a${t}`]; return [f == null ? '' : r(us ? f * CFS : f, us ? 1 : 3), r(us ? h / 0.3048 : h, 2), w == null ? '' : r(us ? w * 247.105 : w, us ? 2 : 5)]; }),
-      c ? c.gauge.g : '', c ? r(c.ratio, 2) : '', c ? { low: 'map under half of the gauge', high: 'map more than double the gauge', ok: 'within a factor of 2' }[c.fit] : 'no gauge to check against', st ? plain(NO_STAGE[why] || '') : 'heights could not be read']);
+      c ? c.gauge.g : '', c ? r(c.ratio, 2) : '', c ? { low: 'map under half of the gauge', high: 'map more than double the gauge', ok: 'within a factor of 2' }[c.fit] : 'no gauge to check against', [st ? NO_STAGE[why] || '' : 'Heights could not be read.', regionText(p, floods, st), floods.includes(500) ? oddText(st) : ''].filter(Boolean).map(plain).join(' ')]);
   }
-  return { text: csv(head, rows), sum, sheds: [...new Set(reaches.map((p) => p.h))].map((h) => BY_HUC.get(h)).filter(Boolean) };
+  return { text: csv(head, rows), sum, sheds: [...new Set(reaches.map((p) => p.h))].map((h) => BY_HUC.get(h)).filter(Boolean), regions: [...new Set(reaches.map((p) => regionText({ h: p.h, id: -1 }, floods)))].filter(Boolean) };
 }
 
 /* ---------------------------------------------------------------- coordinates */
@@ -122,7 +122,7 @@ function systemOf(z) {
 /* ---------------------------------------------------------------- the read-me */
 const SOURCE = 'National Flood Map, https://nationalfloodmap.com. NOAA HAND and National Water Model';
 const LIMITS = 'Modeled, research use. Not a FEMA map. Not for insurance, permits or design without checking.';
-function readme({ title, areaText, system, floods, traced, sum, sheds, files, when }) {
+function readme({ title, areaText, system, floods, traced, sum, sheds, regions, files, when }) {
   const us = isUS(), size = (m2) => `${fmt(m2 / 4046.8726, 1)} acres (${fmt(m2 / 1e6, 3)} km2)`, none = floods.filter((p) => !traced.some((t) => t.years === p && t.cells));
   const para = (t) => wrap(plain(t), 92).join('\n');
   return [`${title}`, '='.repeat(title.length), '', para(`Made ${when.slice(0, 10)} with the National Flood Map, https://nationalfloodmap.com`), '',
@@ -131,14 +131,14 @@ function readme({ title, areaText, system, floods, traced, sum, sheds, files, wh
     'FLOODED AREA', ...traced.filter((t) => t.cells).map((t) => `${`${t.years}-year`.padEnd(9)} ${`(${100 / t.years}% a year)`.padEnd(13)} ${size(t.area)}, ${fmt(t.polygons)} part${t.polygons === 1 ? '' : 's'}`),
     ...(none.length ? [para(`Nothing for the ${none.map((p) => `${p}-year`).join(', ')} flood: the map has none in this area.${none.includes(500) ? ' The 500-year flood exists in 171 watersheds only.' : ''}`)] : []), '',
     'DATE OF THE DATA', para(`Flood map: version ${META?.version || '1'} of ${META?.generated || '2026'}. The terrain and the streams are those of the releases below; later changes on the ground are not in the map.`),
-    ...sheds.map((c) => para(`Watershed ${c.h}, ${c.n}: mapped ${c.d || 'in 2026'}, HAND release ${c.hv}, flows by the ${c.m} method.`)), '',
+    ...sheds.map((c) => para(`Watershed ${c.h}, ${c.n}: mapped ${c.d || 'in 2026'}, HAND release ${c.hv || 'not noted'}, flows by the ${c.m} method.`)), '',
     'COORDINATES AND DATUM', para(`Coordinates: ${system.name}. Horizontal datum: ${system.plane[0] ? 'NAD83' : 'WGS 84'}. Vertical datum: none, because the outlines carry no heights.`), ...(system.plane[0] ? [para('The web map is taken as NAD83; expect a shift of up to about 3 to 6 ft against survey control.')] : []),
     para(`GeoJSON and KML always use longitude and latitude, WGS 84.`),
     para(`The outlines follow the cells of the map, 9.55 m wide at the equator and about ${fmt(9.55 * Math.cos(middleNow()[1] * Math.PI / 180), 1)} m here. They are not smoothed.`),
     para(`"water_above_bed" in streams.csv is the height of the water over the model's river bed in ${us ? 'feet' : 'meters'}, not a level. For a water level in NAVD88, make a cross section on the map.`), '',
     'FIELDS OF THE OUTLINES', 'years        return period', 'chance_pct   chance in any one year, %', 'area_acres   flooded area, acres', 'area_km2     flooded area, km2', 'parts        number of separate pieces', 'source, limits', '',
-    'HOW THE FLOWS COMPARE WITH USGS GAUGES', para(sum ? `${fmt(sum.all)} stream reach${sum.all === 1 ? ' touches' : 'es touch'} this area. ${sum.checked ? `A USGS gauge on the same river can check ${fmt(sum.checked)} of them. The map's 100-year flow is under half of the gauge's on ${fmt(sum.low)} and more than double on ${fmt(sum.high)}. Where it is too low, the flood is probably drawn too small.` : 'No USGS gauge can check any of them, so nobody knows how well the flows fit here.'}${sum.beyond ? ` On ${fmt(sum.beyond)} the 100-year flow is larger than NOAA's table goes; the flood there may be too small or missing.` : ''}` : 'The streams could not be read, so there is no table and no gauge check in this download.'),
-    para('How good the map is across the country: https://nationalfloodmap.com/validation.html'), '',
+    'HOW THE FLOWS COMPARE WITH USGS GAUGES', para(sum ? `${fmt(sum.all)} stream reach${sum.all === 1 ? ' touches' : 'es touch'} this area. ${sum.checked ? `A USGS gauge on the same river can check ${fmt(sum.checked)} of them. The map's 100-year flow is under half of the gauge's on ${fmt(sum.low)} and more than double on ${fmt(sum.high)}. Where it is too low, the flood is probably drawn too small.` : 'No USGS gauge can check any of them, so nobody knows how well the flows fit here.'}${sum.beyond ? ` On ${fmt(sum.beyond)} the 100-year flow is larger than NOAA's table goes; the flood there may be too small or missing.` : ''}${sum.odd ? ` On ${fmt(sum.odd)} the 500-year flow is more than 5 times the 100-year flow, which is hardly ever seen at a gauge. Do not use the 500-year flood there.` : ''}` : 'The streams could not be read, so there is no table and no gauge check in this download.'),
+    ...regions.map(para), para('How good the map is across the country: https://nationalfloodmap.com/validation.html'), '',
     'LIMITS', para('Levees, dams, bridges and culverts are not represented, or only in part. Pits and hollows lower than the stream show as flooded. Each piece of stream floods only its own strip of land. Small streams depend most on the terrain data.'), '',
     'SOURCES', para('Terrain and rating tables: NOAA Office of Water Prediction, Height Above Nearest Drainage (HAND), release 4.9.9.0. Flows: National Water Model return periods from CIROH, or a Log-Pearson III fit to the NWM v3.0 retrospective. Gauge statistics: USGS StreamStats.'),
     '',
@@ -234,7 +234,7 @@ async function makeFiles() {
     for (const f of formats) { list.push([f.ends.map((e) => base + e).concat(f.k === 'shp' ? [`${base}.prj`, `${base}.cpg`] : []).join(', '), `${f.name}, one feature for each flood. ${f.n < 2 ? system.name : plain4.name}.`]); if (f.k === 'shp') texts.push([`${base}.prj`, system.wkt], [`${base}.cpg`, 'UTF-8']); }
     if (streams) { texts.push(['streams.csv', streams.text]); list.push(['streams.csv', `${fmt(streams.sum.all)} stream reach${streams.sum.all === 1 ? '' : 'es'} with flow, height of the water above the model's bed, flooded area and gauge check.`]); }
     const where = shed ? `Watershed ${shed.h}, ${shed.n}, ${areaText(shed.a * 1e6)}.` : `${areaText(ringSize(ring))}. Corners (longitude, latitude): ${ring.map((p) => p.map((v) => v.toFixed(6)).join(', ')).join('; ')}.`;
-    texts.push(['README.txt', readme({ title, areaText: where, system, floods, traced: found, sum: streams?.sum, sheds: shed ? [shed] : (streams?.sheds || []), files: list, when })]);
+    texts.push(['README.txt', readme({ title, areaText: where, system, floods, traced: found, sum: streams?.sum, sheds: shed ? [shed] : (streams?.sheds || []), regions: streams?.regions || [], files: list, when })]);
     const done = answer('blob'); w.postMessage({ do: 'write', base, texts, formats: formats.map((f) => { const s = f.n < 2 ? system : plain4; return [f.n, f.ends, s.plane, f.n === 3 ? [...words(s), ...colors] : words(s)]; }) });
     const { blob, files } = await done; if (!here()) return;
     w.terminate(); get.worker = null; get.ready = URL.createObjectURL(blob);

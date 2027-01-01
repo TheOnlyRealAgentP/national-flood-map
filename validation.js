@@ -67,6 +67,12 @@ get('data/validation.json').then((d) => {
   $('#made').textContent = `Gauge comparison made ${d.made}.`;
 }).catch((e) => { console.error(e); $('#short').textContent = 'The comparison could not be read. Reload the page to try again.'; });
 
+get('data/flow-regions.json').then((d) => {
+  const rows = Object.values(d.regions), part = (y) => ({ head: `${y}-year`, text: (r) => (r.by_year[y] == null ? '–' : r.by_year[y].toFixed(2)), sort: (r) => r.by_year[y] ?? 99, width: 10 });
+  build('#t-two', [{ kind: 'name', head: 'River region; map ÷ gauge, middle value', text: (r) => r.name, width: 34 }, { head: 'Watersheds', text: (r) => r.watersheds, width: 13 }, { head: 'Gauges', text: (r) => r.gauges, width: 11 }, part(2), part(10), part(100), part(500)],
+    rows.sort((a, b) => (a.to100 ?? 9) - (b.to100 ?? 9)), { apart: { name: 'Fewer than 7 gauges: too few to say', test: (r) => r.gauges < 7 } });
+}).catch(() => { $('#t-two').innerHTML = '<p class="note">The numbers by river region could not be read.</p>'; });
+
 /* ---------------------------------------------------------------- the map of gauges */
 // NAD83 Conus Albers (EPSG:5070) in km, y down, as in data/us-states.json
 const albers = (() => {
