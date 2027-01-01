@@ -51,6 +51,7 @@
     <div class="menu-wrap">
       <button class="btn" id="btn-export" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 17v3h16v-3"/></svg><span>Export</span></button>
       <div class="menu" id="export-menu" hidden>
+        <button data-export="report">Site report<small>One page to print or save as PDF</small></button>
         <button data-export="gis">Flood areas for GIS<small>GeoPackage, Shapefile, GeoJSON, KML</small></button>
         <button data-export="png">Map image (PNG)<small>Current view with legend</small></button>
         <button data-export="huc">Selected watershed<small>Flood GeoTIFF, reach table, metadata</small></button>
@@ -303,5 +304,6 @@
 <script src="zip.js"></script>
 <script src="section-export.js"></script>
 <script src="download.js"></script>
+<script src="report.js"></script>
 </body>
 </html>

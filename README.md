@@ -71,6 +71,12 @@ python tests/regions_check.py --out DIR           # what is said about flows fro
 python tests/ras_check.py DIR/ras3/expected.json test.g01   # after an import into HEC-RAS
 ```
 
+## Site report
+
+*Export*, then *Site report* (or from a section's download menu): one letter page about a cross section, to print or to save as PDF with
+the browser. Place, map with FEMA's zones, section, FEMA's level first, flows and levels with the gauge check, limits, sources and how to cite.
+`report.js` makes it in the browser; title and note stay there. Test: `python tests/report_check.py --out DIR` (needs poppler).
+
 ## Flood areas for GIS
 
 *Export*, then *Flood areas for GIS*: the part of the map on screen, an area drawn by hand, or a whole watershed,

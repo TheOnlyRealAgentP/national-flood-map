@@ -685,6 +685,7 @@ function bindControls() {
     const k = b.dataset.export;
     if (k === 'png') exportPng();
     if (k === 'gis') window.nfmGet();
+    if (k === 'report') window.nfmReport();
     if (k === 'huc') selectHuc(state.selectedHuc, { fly: false, scrollTo: 'downloads' });
     if (k === 'stats') downloadStatsCsv();
     if (k === 'catalog') downloadCatalogCsv();

@@ -52,8 +52,9 @@ function regionText(reach, floods = PERIODS, stage = null) {
   return out.join(' ');
 }
 
-/** For a reach whose 500-year flow cannot be right because it is far too large (stage: from stagesOf). */
-const oddText = (stage) => (stage?.odd ? `The 500-year flow here is ${fmt(stage.odd)} times the 100-year flow. At USGS gauges it is hardly ever more than 5 times. The two come from different methods. Do not use the 500-year flood of this stream.` : '');
+/** For a reach whose 500-year flow is more than 5 times the 100-year flow (stage: from stagesOf). At the 86 gauges where the
+ *  map has such a jump, the middle 100-year flow is 0.32 of the gauge's and the middle 500-year flow 2.79 times. */
+const oddText = (stage) => (stage?.odd ? `The 500-year flow here is ${fmt(stage.odd)} times the 100-year flow. At USGS gauges it is hardly ever more than 5 times. Where the map has such a jump, the 100-year flow is mostly too small and the 500-year flow mostly too large. Do not rely on the 500-year flood here.` : '');
 
 /* ---------------------------------------------------------------- marks on the map */
 const flowInk = () => (isDark() ? { low: '#cf8a24', high: '#17a894' } : { low: '#b45309', high: '#00897b' });

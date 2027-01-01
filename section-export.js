@@ -11,6 +11,7 @@ const siteLine = () => 'National Flood Map, https://nationalfloodmap.com';
 function fileMenu(s, button) {
   const m = $('#xs-menu'), many = section.list.length > 1;
   m.innerHTML = `<div class="menu-title">This section</div>
+    <button data-get="report">Site report<small>One page: map, FEMA, section, flows. Print or PDF</small></button>
     <button data-get="csv">Table (CSV)<small>Station, ground, coordinates, floods</small></button>
     <button data-get="svg">Picture (SVG)<small>For reports and drawing programs</small></button>
     <button data-get="png">Picture (PNG)<small>Ready to paste</small></button>
@@ -30,6 +31,7 @@ document.addEventListener('click', () => { const m = $('#xs-menu'); if (m) m.hid
 async function getFile(kind, s) {
   await loadFlows().catch(() => {}); // the files say how the flow compares with a gauge
   const name = fileName(s);
+  if (kind === 'report') return window.nfmReport(s);
   if (kind === 'csv') return downloadBlob(`${name}.csv`, await sectionCsv(s));
   if (kind === 'svg') return downloadBlob(`${name}.svg`, sectionSvgFile(s), 'image/svg+xml');
   if (kind === 'png') return saveBlob(`${name}.png`, await sectionPng(s));
@@ -65,10 +67,10 @@ async function sectionCsv(s) {
 /* ---------------------------------------------------------------- pictures */
 function wrap(t, n) { const out = ['']; for (const w of t.split(' ')) { if (out.at(-1).length + w.length + 1 > n) out.push(''); out[out.length - 1] += (out.at(-1) ? ' ' : '') + w; } return out; }
 function sectionSvgFile(s) {
-  const W = 1100, H = 470, p = profileSvg(s, { W, H, forFile: true }), key = profileKey(s, true);
+  const W = 1100, H = 470, p = profileSvg(s, { W, H, forFile: true }), key = profileKey(s, true, p);
   const lines = sectionNotes(s).flatMap((n) => wrap(n, 190)), ours = ourLevels(s).rows, given = ours.filter((r) => Number.isFinite(r.level));
   if (given.length) lines.unshift(...wrap(`Levels estimated from this map: ${given.map((l) => `${l.p}-year about ${num(l.level)} ${section.unit}`).join(', ')}${given.length < ours.length ? '. No level for the other floods.' : '.'}`, 190));
-  let x = 54, y = 74; const keys = key.map(([kind, c, t]) => { const w = 34 + t.length * 6.1; if (x + w > W - 20) { x = 54; y += 17; } const o = `<line x1="${x}" x2="${x + 20}" y1="${y - 4}" y2="${y - 4}" stroke="${c}" stroke-width="${kind === 'thick' ? 4 : 1.8}" ${kind === 'dash' ? 'stroke-dasharray="5 3"' : ''}/><text x="${x + 26}" y="${y}">${esc(t)}</text>`; x += w; return o; });
+  let x = 54, y = 74; const keys = key.map(([kind, c, t]) => { const w = 34 + t.length * 6.1; if (x + w > W - 20) { x = 54; y += 17; } const o = `${kind === 'none' ? '' : `<line x1="${x}" x2="${x + 20}" y1="${y - 4}" y2="${y - 4}" stroke="${c}" stroke-width="${kind === 'thick' ? 4 : 1.8}" ${kind === 'dash' ? 'stroke-dasharray="5 3"' : ''}/>`}<text x="${x + 26}" y="${y}">${esc(t)}</text>`; x += w; return o; });
   const top = y + 8, total = top + H + lines.length * 13 + 34;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${total}" width="${W}" height="${total}" font-family="Inter, Arial, sans-serif" font-size="11" fill="#1a1a19">

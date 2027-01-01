@@ -16,7 +16,7 @@ function addSection(a, b, more = {}) {
   const s = { id: section.nextId++, a, b, flow: 0, at: null, stream: null, reach: null, name: '', ...more }; // at: where the stream is, 0 at a, 1 at b
   section.list.push(s);
   if (!s.name) s.name = s.reach?.n || (s.reach ? `Reach ${s.reach.id}` : `Section ${section.list.length}`);
-  openSection(s);
+  openSection(s); window.nfmNewSection?.(s);
   return s;
 }
 
@@ -191,12 +191,12 @@ function riverAt(s) {
   return { station: s.st[best], text: `Lowest ground of the river on this section: ${num(s.river)} ${section.unit}.${d > 6 ? ` The stream line of the map crosses ${num(d, 0)} ${section.unit} to the ${off > 0 ? 'right' : 'left'} of it.` : ''}` };
 }
 /** What the colors and lines of the picture mean, as [kind, color, text]. */
-function profileKey(s, file = false) {
+function profileKey(s, file = false, plot = file ? null : s.plot) { // plot: the scales of the picture the key belongs to
   const u = section.unit, water = ourLevel(s, section.flood), out = [];
   const blue = file ? '#1c5cab' : 'var(--accent)';
   out.push(['line', file ? '#1a1a19' : 'var(--text)', s.rough ? 'Ground, ROUGH preview' : 'Ground, USGS 3DEP']);
   for (const f of (s.fema?.near || []).filter((q) => q.datum === 'NAVD88')) {
-    const where = !s.plot?.y || file ? '' : f.level > s.plot.hi ? ', above the drawing' : f.level < s.plot.lo ? ', below the drawing' : '';
+    const where = !plot?.y ? '' : f.level > plot.hi ? ', above the drawing' : f.level < plot.lo ? ', below the drawing' : '';
     out.push([where ? 'none' : 'line', file ? '#6b2fb3' : femaColor(), `FEMA 1% at ${f.letter || 'a section'}: ${num(f.level)} ${u}${where}`]);
   }
   if (Number.isFinite(water) && !s.rough) out.push(['dash', blue, `${section.flood}-year, our estimate: about ${num(water)} ${u}`]);
@@ -232,7 +232,7 @@ function sectionNotes(s) {
   const g = s.source, floods = mappedFloods(s), k = Math.cos(s.a[1] * Math.PI / 180);
   const out = [
     `Ground: USGS 3D Elevation Program (3DEP), NAVD88${g ? `, ${g.res < 5 ? `${fmt(g.res)} m` : `about ${fmt(g.res)} m`} cells${g.project ? `, ${g.project}` : ''}${g.from ? `, surveyed ${g.from}${g.to && g.to !== g.from ? ` to ${g.to}` : ''}` : ''}` : ''}. Read on ${new Date().toISOString().slice(0, 10)}, every ${num(s.st.at(-1) / (s.st.length - 1))} ${section.unit}. Where a river held water during the survey, this is the water surface, not the bed.`,
-    `Flooded widths: National Flood Map ${META?.version || ''}, ${floods.map((l) => l.p).join('-, ')}-year extents (HAND method, NOAA National Water Model flows${BY_HUC.get(s.reach?.h) ? `, ${BY_HUC.get(s.reach.h).m} return periods` : ''}), in cells of about ${num(9.554 * k, 0)} ${section.unit}.`,
+    `Flooded widths: National Flood Map ${META?.version || ''}, ${floods.map((l) => l.p).join('-, ')}-year extents (HAND method, NOAA National Water Model flows${BY_HUC.get(s.reach?.h) ? `, ${{ Hybrid: '2 to 100 years from CIROH and 500 years from our own fit', 'LP-III': 'from our own fit' }[BY_HUC.get(s.reach.h).m] || `${BY_HUC.get(s.reach.h).m} return periods`}` : ''}), in cells of about ${num(9.554 * k, 0)} ${section.unit}.`,
   ];
   if (s.fema?.near?.length) out.push(`FEMA levels: 1% annual chance (100-year) regulatory elevations at FEMA's own cross sections, from the National Flood Hazard Layer${s.fema.panel ? `, map panel ${s.fema.panel.id}${s.fema.panel.date ? `, effective ${s.fema.panel.date}` : ''}` : ''}${s.fema.letter ? `; changed by letter ${s.fema.letter.id}${s.fema.letter.date ? ` of ${s.fema.letter.date}` : ''}` : ''}.`);
   const versus = againstFema(s); if (versus) out.push(`Against FEMA: ${versus.text}`);
@@ -284,6 +284,7 @@ function refreshSection(s) { if (s === section.cur) { renderDock(); syncMap(); }
 function renderDock() {
   const s = section.cur, d = dock(); if (!s) return;
   const typing = document.activeElement?.id === 'xs-name', caret = typing ? document.activeElement.selectionStart : 0, u = section.unit;
+  const choosing = s.state === 'ready' && $('#xs-menu', d)?.hidden === false; // FEMA's answer may come while somebody looks at the menu
   const facing = s.flow > 0 ? 'Looking downstream' : s.flow < 0 ? 'Looking upstream' : 'Direction of flow not known';
   d.innerHTML = `<div class="dock-head">
       <div class="xs-tabs" role="group" aria-label="Sections">${section.list.map((q, i) => (q === s ? `<label class="on" title="Click to rename"><b>${i + 1}</b><input id="xs-name" value="${esc(q.name)}" size="${Math.max(5, Math.min(26, q.name.length))}" maxlength="60" aria-label="Name of this section"></label>` : `<button data-id="${q.id}"><b>${i + 1}</b> ${esc(q.name)}</button>`)).join('')}
@@ -318,8 +319,11 @@ function renderDock() {
   on('#xs-name', 'input', (e) => { s.name = e.target.value; e.target.size = Math.max(5, Math.min(26, s.name.length)); saveSections(); syncMap(); });
   on('#xs-name', 'keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
   on('[data-files]', 'click', (e) => { e.stopPropagation(); fileMenu(s, e.currentTarget); });
+  if (choosing) fileMenu(s, $('[data-files]', d));
 }
 
+/** Zone A or V without any level: FEMA has drawn the flood, but not computed how high it stands. */
+const zoneOnly = (f) => /^(A|V)$/.test(f.zone?.code || '') && f.zone.level == null && !f.near.length;
 function sideHtml(s) {
   const u = section.unit, f = s.fema, flow = s.reach ? flowCheck(s.reach.id) : null;
   if (s.state === 'failed') return `<div class="xs-box warn"><strong>${esc(s.problem)}</strong><p>${s.rough ? 'The dotted ground is a coarse preview, good for finding the valley and nothing else.' : ''} Levels and downloads need the USGS data.</p><button class="btn" data-again>Try again</button></div>`;
@@ -331,7 +335,7 @@ function sideHtml(s) {
     const arrow = { upstream: '↑', downstream: '↓' }, name = f.near[0]?.name;
     const rows = f.near.map((q) => `<tr><td>${esc(q.letter || 'No letter')}</td><td>${q.where === 'here' ? 'at this line' : `${num(q.d, 0)} ${u} ${arrow[q.where] ? `<span title="${q.where}" aria-label="${q.where}">${arrow[q.where]}</span>` : 'away'}`}</td><td><b>${num(q.level)} ${u}</b>${q.datum === 'NAVD88' ? '' : `<br><span class="sub">${esc(q.datum || 'datum not given')}, not drawn</span>`}</td></tr>`).join('');
     const z = f.zone, versus = againstFema(s);
-    fema = (rows ? `<p class="sub">FEMA’s sections nearby${name ? ` on ${esc(proper(name))}` : ''}${f.near.some((q) => arrow[q.where]) ? ' (↑ upstream, ↓ downstream)' : ''}</p><table class="tbl xs-near">${rows}</table>` : `<p>No FEMA cross section with a level within ${u === 'ft' ? '3,300 ft' : '1 km'}${z?.level != null ? `; the zone has one level: <b>${num(z.level)} ${u}</b> ${esc(z.datum)}` : ''}.</p>`)
+    fema = (rows ? `<p class="sub">FEMA’s sections nearby${name ? ` on ${esc(proper(name))}` : ''}${f.near.some((q) => arrow[q.where]) ? ' (↑ upstream, ↓ downstream)' : ''}</p><table class="tbl xs-near">${rows}</table>` : `<p>${zoneOnly(f) ? '<b>FEMA has a flood zone here, but no level.</b> ' : ''}No FEMA cross section with a level within ${u === 'ft' ? '3,300 ft' : '1 km'}${z?.level != null ? `; the zone has one level: <b>${num(z.level)} ${u}</b> ${esc(z.datum)}` : ''}.</p>`)
       + (f.near.length === 2 ? '<p class="sub">The level at this line lies between the two. FEMA’s flood profile gives it.</p>' : '')
       + (versus ? `<p class="${versus.far ? 'xs-box warn' : ''}">${esc(versus.text)}</p>` : '')
       + `<p class="sub">Zone ${esc(z ? z.code : 'not mapped')}${z?.sub ? ` (${esc(z.sub.toLowerCase())})` : ''}${f.panel ? ` · panel ${esc(f.panel.id)}, effective ${f.panel.date || 'date not given'}` : ''}${f.letter ? ` · revised by ${esc(f.letter.id)}` : ''} · <a href="${f.link}" target="_blank" rel="noopener">FEMA map center</a></p>`;
