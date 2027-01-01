@@ -6,12 +6,31 @@
 <title>How good is this map? · National Flood Map</title>
 <meta name="description" content="The National Flood Map checked against USGS gauges and FEMA flood levels: where it fits, where it is too low or too high, and why.">
 <link rel="canonical" href="https://nationalfloodmap.com/validation.html">
+<link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="manifest" href="site.webmanifest">
+<meta name="theme-color" content="#fcfcfb" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1a1a19" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="National Flood Map">
+<meta property="og:title" content="How good is this map? · National Flood Map">
+<meta property="og:description" content="The National Flood Map checked against 4,104 USGS gauges and 1,131 FEMA cross sections: where it fits, where it is too low or too high, and why.">
+<meta property="og:url" content="https://nationalfloodmap.com/validation.html">
+<meta property="og:image" content="https://nationalfloodmap.com/icons/share.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The National Flood Map: a river with its flood areas, from the 2-year to the 100-year flood">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="validation.css">
 </head>
 <body class="page">
 <main>
-<p><a href="./">← Back to the map</a></p>
+<p class="home"><a href="./"><img class="logo for-light" src="icons/icon.svg" width="32" height="32" alt=""><img class="logo for-dark" src="icons/icon-dark.svg" width="32" height="32" alt=""><strong>National Flood Map</strong><span>← Back to the map</span></a></p>
 <h1>How good is this map?</h1>
 <p class="lead" id="short">Reading the numbers…</p>
 <p>This page compares the map with two independent sources: peak-flow statistics from USGS stream gauges, and
@@ -23,13 +42,13 @@ regulatory map, and not for insurance, permits or design without checking.</p>
 USGS computes one from the peaks a gauge has measured. <span id="how-many"></span></p>
 <figure class="usa">
 <div id="usa"></div>
-<figcaption class="key"><svg viewBox="0 0 12 12"><path class="low" d="M1 2h10l-5 9z"/></svg>under half of the gauge’s flow
-<svg viewBox="0 0 12 12"><circle class="ok" cx="6" cy="6" r="3"/></svg>within a factor of 2
-<svg viewBox="0 0 12 12"><path class="high" d="M1 10h10l-5-9z"/></svg>more than double</figcaption>
+<figcaption class="key"><span><svg viewBox="0 0 12 12" aria-hidden="true"><path class="low" d="M1 2h10l-5 9z"/></svg>under half of the gauge’s flow</span>
+<span><svg viewBox="0 0 12 12" aria-hidden="true"><circle class="ok" cx="6" cy="6" r="3"/></svg>within a factor of 2</span>
+<span><svg viewBox="0 0 12 12" aria-hidden="true"><path class="high" d="M1 10h10l-5-9z"/></svg>more than double</span></figcaption>
 <p class="note">100-year flow, map against gauge. Click a mark to open the map there. Where there is no mark, nothing was checked.</p>
 </figure>
-<p class="key"><span class="k-dot"></span>half of the gauges lie above this ratio, half below
-<span class="k-bar"></span>the middle half of the gauges <span class="k-one"></span>map equals gauge</p>
+<p class="key"><span><i class="k-dot"></i>middle value: half of the gauges lie above, half below</span>
+<span><i class="k-bar"></i>the middle half of the gauges</span> <span><i class="k-one"></i>map equals gauge</span></p>
 <h3>By return period</h3><div id="t-periods"></div>
 <h3>By drainage area, 100-year flow</h3><div id="t-area"></div>
 <h3>By how the gauge is described, 100-year flow</h3><div id="t-kind"></div>
@@ -56,7 +75,7 @@ streams without a gauge. Only 35 of the levels had a flow that does not fit, so 
 <h3>By state</h3><div id="lv-state"></div>
 <h3>Sections without a level, and why</h3><div id="lv-why"></div>
 <h3>The 20 worst</h3><p>FEMA’s level comes first wherever there is one. These are the sections where ours is furthest from it.</p><div id="lv-worst"></div>
-<h3>Which reaches have a height at all</h3><div id="lv-cover"></div>
+<h3>Which reaches have a height at all</h3><p id="lv-cover-text"></p><div id="lv-cover"></div>
 <p class="note">All sections with both levels: <a href="data/levels-check.json" download>levels-check.json</a>.</p>
 <p><strong>An example, Fargo, North Dakota.</strong> The Red River’s flood fits both of its banks neatly, and the level still lies about 13 ft below
 FEMA’s. USGS gives a 100-year flow of 38,200 ft³/s there, from 121 years of record. The map uses 14,170 ft³/s, less than the river

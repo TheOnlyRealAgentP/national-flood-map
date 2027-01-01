@@ -316,6 +316,7 @@ function buildStyle() {
           'fill-opacity': ['interpolate', ['linear'], ['zoom'], 3, 0.85, 5.5, 0.8, 7, 0] } },
       { id: 'flood', type: 'raster', source: 'flood',
         paint: { 'raster-opacity': floodOpacity(), 'raster-resampling': 'nearest', 'raster-fade-duration': 0 } },
+      ...(window.nfmFlowLayers?.() ?? []),
       { id: 'streams-case', type: 'line', source: 'streams', 'source-layer': 'streams', layout: { visibility: vis(state.streams), 'line-cap': 'round', 'line-join': 'round' },
         paint: { 'line-color': p.streamCase, 'line-width': sw(1.5) } },
       { id: 'streams', type: 'line', source: 'streams', 'source-layer': 'streams', layout: { visibility: vis(state.streams), 'line-cap': 'round', 'line-join': 'round' },
@@ -324,7 +325,6 @@ function buildStyle() {
         filter: ['==', ['get', 'n'], state.highlightName || '\u0000'],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: { 'line-color': p.hilite, 'line-width': sw(2.5) } },
-      ...(window.nfmFlowLayers?.() ?? []),
       { id: 'streams-sel', type: 'line', source: 'streams', 'source-layer': 'streams',
         filter: ['==', ['get', 'id'], state.selectedReach ? state.selectedReach.id : -1],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
@@ -1124,7 +1124,8 @@ function chooseSearch(i) {
 }
 
 function bindSearch() {
-  const input = $('#search');
+  const input = $('#search'), hint = () => { input.placeholder = innerWidth < 560 ? 'Place, river, watershed, HUC8' : innerWidth < 1150 ? 'Search a place, river or watershed' : 'Search a place, river, watershed or HUC8 code'; };
+  hint(); addEventListener('resize', hint);
   input.addEventListener('input', debounce(() => runSearch(input.value.trim()), 250));
   input.addEventListener('keydown', (e) => {
     const opts = $$('#search-results .res');
@@ -1172,6 +1173,7 @@ function openStats() {
       <button role="tab" aria-selected="false" data-tab="huc2">By region</button>
       <button role="tab" aria-selected="false" data-tab="order">By stream order</button>
     </div>
+    <div class="stats-sort" id="stats-sort"></div>
     <div class="table-wrap" id="stats-table"></div>
     <div class="actions-row"><button class="btn" id="stats-csv">Download these tables (CSV)</button></div>`;
   $('#stats-body').innerHTML = body;
@@ -1212,7 +1214,11 @@ function renderStatsTable(k) {
   });
   $('#stats-table').innerHTML = `<table class="tbl"><thead><tr>${head.map((h, i) =>
     `<th class="sortable" data-col="${i}" aria-sort="${statsSort.col === i ? (statsSort.dir > 0 ? 'ascending' : 'descending') : 'none'}">${esc(h)}${statsSort.col === i ? (statsSort.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead>
-    <tbody>${sorted.map((r) => `<tr>${r.map((v) => `<td>${typeof v === 'number' ? fmt(v, v % 1 ? 1 : 0) : esc(v ?? '–')}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+    <tbody>${sorted.map((r) => `<tr>${r.map((v, i) => `<td data-l="${esc(head[i])}">${typeof v === 'number' ? fmt(v, v % 1 ? 1 : 0) : esc(v ?? '–')}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  // on a phone there is no table head to touch
+  $('#stats-sort').innerHTML = `Sort by <select aria-label="Sort by">${head.map((h, i) => `<option value="${i}" ${i === statsSort.col ? 'selected' : ''}>${esc(h)}</option>`).join('')}</select><button>${statsSort.col ? (statsSort.dir > 0 ? 'low first' : 'high first') : statsSort.dir > 0 ? 'A to Z' : 'Z to A'}</button>`;
+  $('#stats-sort select').addEventListener('change', (e) => { const col = Number(e.target.value); statsSort = { k, col, dir: col ? -1 : 1 }; renderStatsTable(k); });
+  $('#stats-sort button').addEventListener('click', () => { statsSort.dir *= -1; renderStatsTable(k); });
   $$('#stats-table th').forEach((th) => th.addEventListener('click', () => {
     const col = Number(th.dataset.col);
     statsSort = { k, col, dir: statsSort.col === col ? -statsSort.dir : (col ? -1 : 1) };

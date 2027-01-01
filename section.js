@@ -87,8 +87,12 @@ function loadSections() {
 
 /* ---------------------------------------------------------------- the profile */
 function niceTicks(a, b, n) { // steps of 1, 2 or 5
-  const raw = (b - a) / n, e = 10 ** Math.floor(Math.log10(raw)), st = [1, 2, 5, 10].find((m) => m * e >= raw * 0.999) * e, o = [];
-  for (let i = Math.ceil(a / st - 1e-6); i * st <= b + st * 1e-6; i++) o.push(i ? i * st : 0);
+  const raw = (b - a) / n, e = 10 ** Math.floor(Math.log10(raw)); let o = [];
+  for (const m of [5, 2, 1, 0.5, 0.2].filter((q) => q * e <= raw * 2.01)) { // the widest step that still gives three
+    const st = m * e; o = [];
+    for (let i = Math.ceil(a / st - 1e-6); i * st <= b + st * 1e-6; i++) o.push(i ? i * st : 0);
+    if (o.length >= Math.max(3, n * 0.7)) break;
+  }
   return o;
 }
 const mappedFloods = (s) => s.levels.filter((l) => l.verdict !== V.DRY || l.p !== 500 || BY_HUC.get(s.reach?.h)?.p?.includes(500));
@@ -122,7 +126,7 @@ function profileSvg(s, { W, H, flood = section.flood, forFile = false }) {
   const k = unitK(), u = section.unit, floods = mappedFloods(s), ramp = RAMP[forFile ? 'light' : themeKey()], F = PERIODS.indexOf(flood), water = ourLevel(s, flood);
   const ink = forFile ? '#1a1a19' : 'var(--text)', soft = forFile ? '#6b6a64' : 'var(--muted)', grid = forFile ? '#dedcd6' : 'var(--border)', blue = forFile ? '#1c5cab' : 'var(--accent)';
   const fema = forFile ? '#6b2fb3' : femaColor(), pit = forFile ? '#a65f00' : pitColor();
-  const L = 54, R = 62, T = 20, band = 9, B = floods.length * band + 40, plotW = W - L - R, plotH = Math.max(60, H - T - B);
+  const L = 54, R = 62, T = 22, band = 14, B = floods.length * band + (W < 480 ? 54 : 40), plotW = W - L - R, plotH = Math.max(60, H - T - B);
   const total = s.st.at(-1);
   let i0 = 0, i1 = s.st.length - 1;
   if (section.view === 'flood' && s.mask.some(Boolean)) {
@@ -134,9 +138,10 @@ function profileSvg(s, { W, H, flood = section.flood, forFile = false }) {
   let lo = Math.min(...zs), hi = Math.max(...zs, Number.isFinite(water) ? Math.min(water, Math.max(...zs) + 3) : -Infinity);
   const near = (s.fema?.near || []).filter((f) => f.datum === 'NAVD88');
   for (const f of near) if (f.level > lo && f.level < hi + Math.max(2, (hi - lo) * 0.25)) hi = Math.max(hi, f.level);
-  const span = Math.max(hi - lo, 0.5); lo -= span * 0.04; hi += span * 0.06;
+  const span = Math.max(hi - lo, 0.5); lo -= span * 0.05; hi += span * 0.12; // room above the highest line
   let sx = plotW / (s.st[i1] - s.st[i0]), sy = plotH / (hi - lo);
   if (section.stretch !== 'fit') { const v = Number(section.stretch); if (sy / sx > v) sy = sx * v; else sx = sy / v; } // as large as fits at the chosen ratio
+  else if (sy / sx > 100) { sy = sx * 100; const more = (plotH / sy - (hi - lo)) / 2; lo -= more; hi += more; } // nearly flat ground stays nearly flat
   const x0 = s.st[i0], x = (v) => L + (v - x0) * sx, y = (v) => T + plotH - (v - lo) * sy, right = x(s.st[i1]);
   const path = (from, to, f = (i) => s.z[i]) => { let d = '', pen = false; for (let i = from; i <= to; i++) { const v = f(i); if (Number.isFinite(v)) { d += `${pen ? 'L' : 'M'}${x(s.st[i]).toFixed(1)},${y(v).toFixed(1)}`; pen = true; } else pen = false; } return d; };
   const runs = (test) => { const o = []; let a = -1; for (let i = i0; i <= i1 + 1; i++) { const on = i <= i1 && test(i); if (on && a < 0) a = i; if (!on && a >= 0) { o.push([a, i - 1]); a = -1; } } return o; };
@@ -145,8 +150,11 @@ function profileSvg(s, { W, H, flood = section.flood, forFile = false }) {
   for (const v of niceTicks(lo * k, hi * k, Math.max(3, plotH / 34))) out.push(`<line x1="${L}" x2="${right.toFixed(1)}" y1="${y(v / k).toFixed(1)}" y2="${y(v / k).toFixed(1)}" stroke="${grid}"/>`, text(L - 7, y(v / k) + 4, fmt(v, v % 1 ? 1 : 0), `text-anchor="end" fill="${soft}"`));
   const base = T + plotH;
   for (const v of niceTicks(x0 * k, s.st[i1] * k, Math.max(2, (right - L) / 90))) out.push(`<line x1="${x(v / k).toFixed(1)}" x2="${x(v / k).toFixed(1)}" y1="${T}" y2="${base + floods.length * band + 6}" stroke="${grid}"/>`, text(x(v / k), base + floods.length * band + 19, fmt(v), `text-anchor="middle" fill="${soft}"`));
+  const flat = section.stretch === 'fit' && sy / sx > 40 ? ', this ground is nearly flat' : '';
   const dir = s.flow > 0 ? 'left to right, looking downstream' : s.flow < 0 ? 'left to right, looking UPSTREAM' : 'direction of flow not known';
-  out.push(text(L, base + floods.length * band + 34, `${W < 480 ? '' : `Station, ${u}: `}${W < 480 ? dir[0].toUpperCase() + dir.slice(1) : dir}. ${W < 480 ? 'Heights' : 'Heights stretched'} ${fmt(sy / sx, sy / sx < 10 ? 1 : 0)}×.`, `fill="${soft}"`));
+  const tall = `drawn ${fmt(sy / sx, sy / sx < 10 ? 1 : 0)}× too tall${flat}`, lead = W < 480 ? dir[0].toUpperCase() + dir.slice(1) : `Station, ${u}: ${dir}`;
+  if (W < 480) out.push(text(L - 40, base + floods.length * band + 35, `${lead}.`, `fill="${soft}"`), text(L - 40, base + floods.length * band + 49, `${tall[0].toUpperCase() + tall.slice(1)}.`, `fill="${soft}"`));
+  else out.push(text(L, base + floods.length * band + 35, `${lead}. ${tall[0].toUpperCase() + tall.slice(1)}.`, `fill="${soft}"`));
   // water of the chosen flood, only where a level is given
   if (Number.isFinite(water) && !s.rough) {
     for (const [a, b] of runs((i) => i >= pick.first && i <= pick.last && s.z[i] < water)) out.push(`<path d="${path(a, b)}L${x(s.st[b]).toFixed(1)},${y(water).toFixed(1)}L${x(s.st[a]).toFixed(1)},${y(water).toFixed(1)}Z" fill="${blue}" fill-opacity=".22" stroke="none"/>`);
@@ -156,23 +164,38 @@ function profileSvg(s, { W, H, flood = section.flood, forFile = false }) {
   for (const f of near) if (f.level >= lo && f.level <= hi) out.push(`<line x1="${L}" x2="${right.toFixed(1)}" y1="${y(f.level).toFixed(1)}" y2="${y(f.level).toFixed(1)}" stroke="${fema}" stroke-width="1.4"/>`);
   out.push(`<path d="${path(i0, i1)}" fill="none" stroke="${ink}" stroke-width="1.8" ${s.rough ? 'stroke-dasharray="2 4"' : ''}/>`);
   for (const [a, b] of runs((i) => s.low?.[i])) out.push(`<path d="${path(a, b)}" fill="none" stroke="${pit}" stroke-width="4"/>`);
-  if (s.stream != null && s.stream >= x0 && s.stream <= s.st[i1]) out.push(`<path d="M${(x(s.stream) - 5).toFixed(1)},${T - 8}h10l-5,7z" fill="${blue}"/>`, `<line x1="${x(s.stream).toFixed(1)}" x2="${x(s.stream).toFixed(1)}" y1="${T}" y2="${base}" stroke="${blue}" stroke-opacity=".45"/>`, text(x(s.stream) + 9, T - 2, 'stream', `fill="${blue}"`));
+  const at = riverAt(s);
+  if (at && at.station >= x0 && at.station <= s.st[i1]) {
+    const rx = x(at.station), late = rx > right - 60;
+    out.push(`<g><title>${esc(at.text)}</title><rect x="${(rx - 12).toFixed(1)}" y="0" width="70" height="${T}" fill="transparent"/><path d="M${(rx - 5).toFixed(1)},${T - 9}h10l-5,7z" fill="${blue}"/>${text(rx + (late ? -9 : 9), T - 2, 'river', `fill="${blue}" ${late ? 'text-anchor="end"' : ''}`)}</g>`, `<line x1="${rx.toFixed(1)}" x2="${rx.toFixed(1)}" y1="${T}" y2="${base}" stroke="${blue}" stroke-opacity=".4"/>`);
+  }
   floods.forEach((l, n) => {
-    const bit = PERIODS.indexOf(l.p), yy = base + 4 + n * band;
-    for (const [a, b] of runs((i) => s.mask[i] >> bit & 1)) out.push(`<rect x="${Math.max(L, x(s.st[a] - half)).toFixed(1)}" y="${yy}" width="${Math.max(1, x(Math.min(total, s.st[b] + half)) - x(Math.max(0, s.st[a] - half))).toFixed(1)}" height="${band - 2.5}" fill="${ramp[bit]}"/>`);
-    out.push(text(L - 7, yy + 6.5, `${l.p}-yr`, `text-anchor="end" font-size="9" fill="${soft}"`), text(right + 6, yy + 6.5, l.total ? `${num(l.total, 0)} ${u}` : 'dry', `font-size="9" fill="${ink}"`));
+    const bit = PERIODS.indexOf(l.p), yy = base + 5 + n * band;
+    for (const [a, b] of runs((i) => s.mask[i] >> bit & 1)) out.push(`<rect x="${Math.max(L, x(s.st[a] - half)).toFixed(1)}" y="${yy}" width="${Math.max(1, x(Math.min(total, s.st[b] + half)) - x(Math.max(0, s.st[a] - half))).toFixed(1)}" height="${band - 5}" rx="1" fill="${ramp[bit]}"/>`);
+    out.push(text(L - 7, yy + 8.5, `${l.p}-yr`, `text-anchor="end" fill="${soft}"`), text(right + 7, yy + 8.5, l.total ? `${num(l.total, 0)} ${u}` : 'dry', `fill="${soft}"`));
   });
   const says = `${s.name}: ground from ${num(Math.min(...zs))} to ${num(Math.max(...zs))} ${u}, NAVD88. Flooded widths: ${floods.map((l) => `${l.p}-year ${l.total ? `${num(l.total, 0)} ${u}` : 'dry'}`).join(', ')}.`;
   return { svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-size="11" font-family="Inter, Arial, sans-serif" stroke-linejoin="round" ${forFile ? '' : 'tabindex="0" role="img"'} aria-label="${esc(says)}">${out.join('')}${forFile ? '' : `<g class="xs-cursor" hidden><line y1="${T}" y2="${base + floods.length * band + 4}" stroke="var(--highlight)"/><circle r="4" fill="var(--highlight)"/></g>`}</svg>`,
-    x, y, i0, i1, exaggeration: sy / sx, says };
+    x, y, i0, i1, lo, hi, exaggeration: sy / sx, says };
 }
 
+/** Where the river runs on this section: the lowest ground in its stretch. The map's stream line can lie beside it. */
+function riverAt(s) {
+  if (s.stream == null) return null;
+  let best = -1; if (Number.isFinite(s.river)) s.z.forEach((z, i) => { if (Math.abs(z - s.river) < 0.005 && (best < 0 || Math.abs(s.st[i] - s.stream) < Math.abs(s.st[best] - s.stream))) best = i; });
+  if (best < 0 || s.rough) return { station: s.stream, text: 'Where the stream line of the map crosses this section' };
+  const off = s.stream - s.st[best], d = Math.abs(off);
+  return { station: s.st[best], text: `Lowest ground of the river on this section: ${num(s.river)} ${section.unit}.${d > 6 ? ` The stream line of the map crosses ${num(d, 0)} ${section.unit} to the ${off > 0 ? 'right' : 'left'} of it.` : ''}` };
+}
 /** What the colors and lines of the picture mean, as [kind, color, text]. */
 function profileKey(s, file = false) {
   const u = section.unit, water = ourLevel(s, section.flood), out = [];
   const blue = file ? '#1c5cab' : 'var(--accent)';
   out.push(['line', file ? '#1a1a19' : 'var(--text)', s.rough ? 'Ground, ROUGH preview' : 'Ground, USGS 3DEP']);
-  for (const f of (s.fema?.near || []).filter((q) => q.datum === 'NAVD88')) out.push(['line', file ? '#6b2fb3' : femaColor(), `FEMA 1% at section ${f.letter || '(no letter)'}: ${num(f.level)} ${u}`]);
+  for (const f of (s.fema?.near || []).filter((q) => q.datum === 'NAVD88')) {
+    const where = !s.plot?.y || file ? '' : f.level > s.plot.hi ? ', above the drawing' : f.level < s.plot.lo ? ', below the drawing' : '';
+    out.push([where ? 'none' : 'line', file ? '#6b2fb3' : femaColor(), `FEMA 1% at ${f.letter || 'a section'}: ${num(f.level)} ${u}${where}`]);
+  }
   if (Number.isFinite(water) && !s.rough) out.push(['dash', blue, `${section.flood}-year, our estimate: about ${num(water)} ${u}`]);
   if (s.low?.some(Boolean)) out.push(['thick', file ? '#a65f00' : pitColor(), 'Likely a pit or hollow']);
   return out;
@@ -260,7 +283,7 @@ function renderDock() {
   const typing = document.activeElement?.id === 'xs-name', caret = typing ? document.activeElement.selectionStart : 0, u = section.unit;
   const facing = s.flow > 0 ? 'Looking downstream' : s.flow < 0 ? 'Looking upstream' : 'Direction of flow not known';
   d.innerHTML = `<div class="dock-head">
-      <div class="xs-tabs" role="tablist" aria-label="Sections">${section.list.map((q, i) => `<button role="tab" data-id="${q.id}" aria-selected="${q === s}"><b>${i + 1}</b> ${esc(q.name)}</button>`).join('')}
+      <div class="xs-tabs" role="group" aria-label="Sections">${section.list.map((q, i) => (q === s ? `<label class="on" title="Click to rename"><b>${i + 1}</b><input id="xs-name" value="${esc(q.name)}" size="${Math.max(5, Math.min(26, q.name.length))}" maxlength="60" aria-label="Name of this section"></label>` : `<button data-id="${q.id}"><b>${i + 1}</b> ${esc(q.name)}</button>`)).join('')}
         <button class="xs-new" data-new title="Add a section">+ New</button></div>
       <div class="dock-tools">
         <div class="menu-wrap"><button class="btn" data-files aria-label="Download" aria-haspopup="true" aria-expanded="false" ${s.state === 'ready' ? '' : 'disabled'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 17v3h16v-3"/></svg><span>Download</span></button><div class="menu up" id="xs-menu" hidden></div></div>
@@ -269,11 +292,10 @@ function renderDock() {
         <button class="icon-btn" data-close-dock title="Close" aria-label="Close the sections panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       </div></div>
     <div class="dock-body"><div class="xs-left">
-      <div class="xs-bar"><input id="xs-name" value="${esc(s.name)}" maxlength="60" aria-label="Name of this section">
-        <span class="xs-facing">${facing}</span>
+      <div class="xs-bar"><span class="xs-facing">${facing}</span>
         <button class="link" data-flip>Flip</button>
-        <label>Show <select id="xs-view"><option value="line">whole line</option><option value="flood">flooded part</option></select></label>
-        <label>Vertical <select id="xs-stretch">${['fit', 1, 2, 5, 10, 20, 50].map((v) => `<option value="${v}">${v === 'fit' ? 'fit' : `${v}×`}</option>`).join('')}</select></label></div>
+        <span class="xs-picks"><select id="xs-view" aria-label="What to show"><option value="line">Whole line</option><option value="flood">Flooded part</option></select>
+        <select id="xs-stretch" aria-label="How tall the heights are drawn">${['fit', 1, 2, 5, 10, 20, 50].map((v) => `<option value="${v}">${v === 'fit' ? 'Heights: fit' : v === 1 ? 'Heights: true' : `Heights: ${v}×`}</option>`).join('')}</select></span></div>
       <div class="xs-key"></div><div class="xs-chart"></div><div class="xs-at" aria-live="polite"></div></div>
       <div class="xs-side">${sideHtml(s)}</div></div>`;
   $('#xs-view').value = section.view; $('#xs-stretch').value = section.stretch;
@@ -290,7 +312,8 @@ function renderDock() {
   on('[data-flood]', 'change', (e) => { section.flood = Number(e.target.value); drawProfile(s); });
   on('#xs-view', 'change', (e) => { section.view = e.target.value; drawProfile(s); });
   on('#xs-stretch', 'change', (e) => { section.stretch = e.target.value; drawProfile(s); });
-  on('#xs-name', 'input', (e) => { s.name = e.target.value; $(`[data-id="${s.id}"]`, d).lastChild.textContent = ` ${s.name}`; saveSections(); syncMap(); });
+  on('#xs-name', 'input', (e) => { s.name = e.target.value; e.target.size = Math.max(5, Math.min(26, s.name.length)); saveSections(); syncMap(); });
+  on('#xs-name', 'keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
   on('[data-files]', 'click', (e) => { e.stopPropagation(); fileMenu(s, e.currentTarget); });
 }
 
@@ -301,9 +324,11 @@ function sideHtml(s) {
   if (!f) fema = '<p class="sub">Asking FEMA…</p>';
   else if (f.failed) fema = '<p class="sub">FEMA’s map service did not answer. That says nothing about whether there is a level here.</p>';
   else {
-    const rows = f.near.map((q) => `<tr><td>Section ${esc(q.letter || 'without a letter')}${q.name ? `, ${esc(q.name.toLowerCase().replace(/\b[a-z]/g, (m) => m.toUpperCase()))}` : ''}</td><td>${q.where === 'here' ? 'at this line' : `${num(q.d, 0)} ${u} ${q.where || 'away'}`}</td><td><b>${num(q.level)} ${u}</b>${q.datum === 'NAVD88' ? '' : `<br><span class="sub">${esc(q.datum || 'datum not given')}, not drawn</span>`}</td></tr>`).join('');
+    const proper = (t) => t.toLowerCase().replace(/\b[a-z]/g, (m) => m.toUpperCase()).replace(/ (Of|The|At|In|And|To) /g, (m) => m.toLowerCase()).replace(/ (Of|The|At|In|And|To) /g, (m) => m.toLowerCase());
+    const arrow = { upstream: '↑', downstream: '↓' }, name = f.near[0]?.name;
+    const rows = f.near.map((q) => `<tr><td>${esc(q.letter || 'No letter')}</td><td>${q.where === 'here' ? 'at this line' : `${num(q.d, 0)} ${u} ${arrow[q.where] ? `<span title="${q.where}" aria-label="${q.where}">${arrow[q.where]}</span>` : 'away'}`}</td><td><b>${num(q.level)} ${u}</b>${q.datum === 'NAVD88' ? '' : `<br><span class="sub">${esc(q.datum || 'datum not given')}, not drawn</span>`}</td></tr>`).join('');
     const z = f.zone, versus = againstFema(s);
-    fema = (rows ? `<table class="tbl">${rows}</table>` : `<p>No FEMA cross section with a level within ${u === 'ft' ? '3,300 ft' : '1 km'}${z?.level != null ? `; the zone has one level: <b>${num(z.level)} ${u}</b> ${esc(z.datum)}` : ''}.</p>`)
+    fema = (rows ? `<p class="sub">FEMA’s sections nearby${name ? ` on ${esc(proper(name))}` : ''}${f.near.some((q) => arrow[q.where]) ? ' (↑ upstream, ↓ downstream)' : ''}</p><table class="tbl xs-near">${rows}</table>` : `<p>No FEMA cross section with a level within ${u === 'ft' ? '3,300 ft' : '1 km'}${z?.level != null ? `; the zone has one level: <b>${num(z.level)} ${u}</b> ${esc(z.datum)}` : ''}.</p>`)
       + (f.near.length === 2 ? '<p class="sub">The level at this line lies between the two. FEMA’s flood profile gives it.</p>' : '')
       + (versus ? `<p class="${versus.far ? 'xs-box warn' : ''}">${esc(versus.text)}</p>` : '')
       + `<p class="sub">Zone ${esc(z ? z.code : 'not mapped')}${z?.sub ? ` (${esc(z.sub.toLowerCase())})` : ''}${f.panel ? ` · panel ${esc(f.panel.id)}, effective ${f.panel.date || 'date not given'}` : ''}${f.letter ? ` · revised by ${esc(f.letter.id)}` : ''} · <a href="${f.link}" target="_blank" rel="noopener">FEMA map center</a></p>`;
@@ -322,9 +347,10 @@ function sideHtml(s) {
 
 function drawProfile(s) {
   const box = $('.xs-chart'); if (!box || !s.st) { if (box) box.innerHTML = '<div class="xs-wait">Reading the flood map…</div>'; return; }
-  $('.xs-key').innerHTML = s.z.some(Number.isFinite) ? profileKey(s).map(([kind, c, t]) => `<span><i class="${kind}" style="--c:${c}"></i>${esc(t)}</span>`).join('') : '';
-  // the key decides how much height is left, so the picture comes after it
-  const W = Math.max(280, box.clientWidth), H = innerWidth <= 760 ? 270 : Math.max(150, box.clientHeight);
+  // The key decides how much height is left, and the picture which lines are in it. So: picture, key, picture.
+  if (s.z.some(Number.isFinite)) s.plot = profileSvg(s, { W: 600, H: 300 });
+  $('.xs-key').innerHTML = s.plot?.x ? profileKey(s).map(([kind, c, t]) => `<span><i class="${kind}" style="--c:${c}"></i>${esc(t)}</span>`).join('') : '';
+  const W = Math.max(280, box.clientWidth), H = innerWidth <= 760 ? 330 : Math.max(150, box.clientHeight);
   const p = s.plot = profileSvg(s, { W, H });
   box.innerHTML = p.svg;
   const svg = $('svg', box); if (!svg) return;

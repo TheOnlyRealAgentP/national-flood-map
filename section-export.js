@@ -132,7 +132,8 @@ function profileDxf(s) {
     ents.push(dxfLine(layer, [[pts.at(-1)[0] + size, h], [pts.at(-1)[0] + size * 5, y]], true), dxfText(layer, pts.at(-1)[0] + size * 5.5, y - size / 2, 0, size, t));
   }
   floods.forEach((l, n) => { const h = low - size * (3 + 2 * n), layer = `FLOODED_${String(l.p).padStart(3, '0')}YR`; ents.push(dxfText(layer, -size * 9, h - size / 2, 0, size, `${l.p}-yr`)); for (const [i, j] of stretchesOf(s, PERIODS.indexOf(l.p))) ents.push(dxfLine(layer, [[s.st[i] * USFT, h], [s.st[j] * USFT, h]], true)); });
-  if (s.stream != null) ents.push(dxfLine('STREAM', [[s.stream * USFT, low - size], [s.stream * USFT, low + size * 6]], true));
+  const at = riverAt(s);
+  if (at) ents.push(dxfLine('STREAM', [[at.station * USFT, low - size], [at.station * USFT, low + size * 6]], true));
   const notes = [`${s.name}. ${siteLine()}`, `Station (x) and elevation (y) in US survey feet, NAVD88, same scale. ${facingText(s)}`, ...sectionNotes(s)]; let row = 0;
   for (const t of notes) for (const w of wrap(t, 150)) ents.push(dxfText('NOTES', 0, low - size * (6 + 2 * floods.length + 1.8 * row++), 0, size, w));
   return dxf([['0', 7], ['XS_GROUND', 7], ['STREAM', 150], ['LEVEL_FEMA_1PCT', 6], ['LEVEL_ESTIMATED', 130], ['NOTES', 8], ...floods.map((l) => [`FLOODED_${String(l.p).padStart(3, '0')}YR`, COLORS[l.p]])], ents, notes, boxOf(pts));

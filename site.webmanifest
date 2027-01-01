@@ -1,0 +1,35 @@
+{
+ "name": "National Flood Map",
+ "short_name": "Flood Map",
+ "description": "Flood extents, cross sections and water levels for US streams. A research map.",
+ "start_url": "./",
+ "scope": "./",
+ "display": "browser",
+ "background_color": "#ffffff",
+ "theme_color": "#0b3a75",
+ "icons": [
+  {
+   "src": "icons/icon-192.png",
+   "sizes": "192x192",
+   "type": "image/png",
+   "purpose": "any"
+  },
+  {
+   "src": "icons/icon-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "any"
+  },
+  {
+   "src": "icons/icon-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "maskable"
+  },
+  {
+   "src": "icons/favicon.svg",
+   "sizes": "any",
+   "type": "image/svg+xml"
+  }
+ ]
+}

@@ -1,3 +1,5 @@
+<picture><source media="(prefers-color-scheme: dark)" srcset="icons/icon-dark.svg"><img src="icons/icon.svg" width="72" alt="Logo: a map pin filling with water"></picture>
+
 # National Flood Map
 
 An interactive web map of modeled flood extents for US watersheds: the 2-, 5-, 10-, 25-,
@@ -92,6 +94,11 @@ python build/serve.py                                  # local preview with rang
 ```
 
 `PLAN.md` records the design decisions and checks.
+
+## Logo
+
+`icons/icon.svg` (light), `icon-dark.svg`, `favicon.svg` (follows the browser) and `tile.svg` (full square) are the source. Everything else is made from them:
+`python build/icons.py` writes the touch icon, the 192 and 512 px icons and `share.png`, the picture shown when a link is shared.
 
 ## Credits
 
