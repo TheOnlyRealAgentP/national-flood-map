@@ -449,13 +449,14 @@ function initMap() {
     const reach = state.streams && pickReach(e.point);
     if (reach) { selectReach(reach); return; }
     const huc = map.queryRenderedFeatures(e.point, { layers: ['huc8-hit'] })[0];
-    if (huc) selectHuc(huc.properties.h, { fly: false });
-    const at = await floodAt(e.lngLat), official = state.fema && map.getZoom() >= 13;
+    const official = state.fema && map.getZoom() >= 13;
+    if (huc && !(official && innerWidth <= 760)) selectHuc(huc.properties.h, { fly: false }); // on a phone the panel would cover the box with FEMA's zone
+    const at = await floodAt(e.lngLat);
     if (at && (at.periods.length || official)) {
       const ours = at.periods.length ? `Floods at the ${at.periods.map((p) => p + '-').join(', ').replace(/-$/, '')}-year flood${at.periods.length > 1 ? 's' : ''}` : 'Not flooded on this map';
       clickPopup.setLngLat(e.lngLat).setHTML(`${official ? '<p class="by-fema"><b>FEMA:</b> <span>asking…</span></p>' : ''}<strong>${ours}</strong>`
         + (at.z < 14 ? `<br><span class="sub">Zoomed out: somewhere in this ${isUS() ? `${fmt(at.cell / 0.3048)} ft` : `${fmt(at.cell)} m`} cell. Zoom in for the exact spot.</span>` : '')).addTo(map);
-      if (official) { const el = clickPopup.getElement().querySelector('.by-fema span'); window.nfmFemaZone([e.lngLat.lng, e.lngLat.lat]).then((t) => { el.textContent = t; }, () => { el.textContent = 'its service does not answer right now.'; }); }
+      if (official) { const el = clickPopup.getElement().querySelector('.by-fema span'); window.nfmFemaZone([e.lngLat.lng, e.lngLat.lat]).catch(() => 'its service does not answer right now.').then((t) => { el.textContent = t; if (el.isConnected) clickPopup.setLngLat(clickPopup.getLngLat()); }); } // the box is wider now: place it anew
     } else clickPopup.remove();
   });
   map.on('error', (e) => {

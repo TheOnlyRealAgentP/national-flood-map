@@ -140,6 +140,12 @@ try:
             g.click("#btn-panel")
             g.wait_for_timeout(500)
             g.screenshot(path=os.path.join(args.out, "phone-2.png"))
+            g.mouse.click(120, 560)
+            g.wait_for_function("document.querySelector('.by-fema span') && !/asking/.test(document.querySelector('.by-fema span').textContent)")
+            g.wait_for_timeout(600)
+            seen = g.evaluate("(() => { const r = document.querySelector('.maplibregl-popup-content').getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!e && !!e.closest('.maplibregl-popup') && r.left >= 0 && r.right <= innerWidth; })()")
+            g.screenshot(path=os.path.join(args.out, "phone-3.png"))
+            check("phone: the box with FEMA's zone is in full view", seen, g.inner_text(".maplibregl-popup-content").replace("\n", " | "))
             check("phone: no sideways scroll", g.evaluate("document.documentElement.scrollWidth") <= 390)
             g.context.close()
         if "photo" in todo:
