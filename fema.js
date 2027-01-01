@@ -15,7 +15,8 @@ function femaDrawing(ink) {
 /* MapLibre loads a limited number of pictures at a time and shares that number among all layers. FEMA's service can be
  * slow, and our own flood tiles must never wait for it: so the number is raised, and FEMA gets six places and 25 seconds. */
 maplibregl.setMaxParallelImageRequests(64);
-const fema = { running: 0, line: [], open: 0, slow: false, failed: false, timer: null };
+const fema = { running: 0, line: [], open: 0, slow: false, failed: false, timer: null, round: 0 };
+const femaTiles = () => [`fema://${femaColor().slice(1)}-${fema.round}/{z}/{x}/{y}`];
 const place = () => new Promise((go) => { if (fema.running < 6) { fema.running++; go(); } else fema.line.push(go); });
 const leave = () => { const next = fema.line.shift(); if (next) next(); else fema.running--; };
 function waiting(n) {
@@ -24,7 +25,7 @@ function waiting(n) {
   if (!fema.open) { clearTimeout(fema.timer); fema.timer = null; if (fema.slow) { fema.slow = false; femaState(); } }
 }
 maplibregl.addProtocol('fema', async ({ url }, abort) => {
-  const [, ink, z, x, y] = url.match(/^fema:\/\/(\w+)\/(\d+)\/(\d+)\/(\d+)/), side = 40075016.68557849 / 2 ** z, west = x * side - 20037508.342789244, north = 20037508.342789244 - y * side;
+  const [, ink, z, x, y] = url.match(/^fema:\/\/(\w+)-\d+\/(\d+)\/(\d+)\/(\d+)/), side = 40075016.68557849 / 2 ** z, west = x * side - 20037508.342789244, north = 20037508.342789244 - y * side;
   waiting(1); await place();
   const stop = new AbortController(), late = setTimeout(() => stop.abort(), 25000), off = () => stop.abort(); abort.signal.addEventListener('abort', off);
   try {
@@ -39,7 +40,7 @@ maplibregl.addProtocol('fema', async ({ url }, abort) => {
   } finally { clearTimeout(late); abort.signal.removeEventListener('abort', off); leave(); waiting(-1); }
 });
 window.nfmFema = {
-  sources: () => ({ fema: { type: 'raster', tileSize: 512, minzoom: FEMA_ZOOM, maxzoom: 17, tiles: [`fema://${femaColor().slice(1)}/{z}/{x}/{y}`],
+  sources: () => ({ fema: { type: 'raster', tileSize: 512, minzoom: FEMA_ZOOM, maxzoom: 17, tiles: femaTiles(),
     attribution: 'Flood zones: <a href="https://www.fema.gov/flood-maps/national-flood-hazard-layer" target="_blank" rel="noopener">FEMA NFHL</a>' } }),
   layers: () => [{ id: 'fema', type: 'raster', source: 'fema', minzoom: FEMA_ZOOM, layout: { visibility: state.fema ? 'visible' : 'none' }, paint: { 'raster-opacity': 0.85, 'raster-fade-duration': 0 } }],
 };
@@ -67,6 +68,7 @@ window.nfmFemaZone = femaZone;
 window.__nfmFema = fema;
 
 async function femaState() {
+  window.nfmBesideNote?.(); // side by side shows FEMA without the layer being on
   const el = $('#fema-state'); $('#fema-legend').hidden = !state.fema; if (!state.fema || !map) return;
   if (map.getZoom() < FEMA_ZOOM) { el.textContent = 'Zoom in closer to see them.'; return; }
   const c = map.getCenter(), turn = femaState.turn = (femaState.turn || 0) + 1;
@@ -77,6 +79,10 @@ async function femaState() {
 }
 window.nfmFemaChanged = femaState;
 window.nfmFemaReady = () => {
-  let wait = null; map.on('moveend', () => { clearTimeout(wait); fema.failed = false; wait = setTimeout(femaState, 600); });
+  let wait = null; map.on('moveend', () => {
+    clearTimeout(wait); wait = setTimeout(femaState, 600); if (!fema.failed) return;
+    // MapLibre does not ask again for a picture that failed: a new address makes it
+    fema.failed = false; fema.round++; for (const m of [map, window.__nfmTools?.beside.map]) m?.getSource('fema')?.setTiles(femaTiles());
+  });
   femaState();
 };

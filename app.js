@@ -456,6 +456,16 @@ function initMap() {
   });
   map.on('mouseout', () => hoverPopup.remove());
   const clickPopup = new maplibregl.Popup({ closeButton: true, offset: 6, maxWidth: '260px' });
+  // the watershed's panel opens with the same click: move the map just so far that no panel covers the box
+  const uncover = () => {
+    const el = clickPopup.getElement(); if (!el) return;
+    const box = map.getContainer().getBoundingClientRect(), p = map.project(clickPopup.getLngLat()), edge = (q) => { const e = $(q), r = e?.getBoundingClientRect(); return e && !e.hidden && r.width && r.height && r.top < innerHeight - 6 ? r : null; }, right = edge('#panel-right');
+    let dx = 0, dy = 0;
+    if (innerWidth <= 760) { if (right) dy = Math.max(0, p.y + 16 - (right.top - box.top)); } else {
+      const room = el.offsetWidth / 2 + 14, least = (edge('#panel-left')?.right ?? box.left) - box.left + room, most = (right ? right.left : box.right) - box.left - room, x = least > most ? (least + most) / 2 : Math.max(least, Math.min(most, p.x)); dx = p.x - x;
+    }
+    if (Math.abs(dx) > 1 || dy > 1) map.panBy([dx, dy], { duration: 250 });
+  };
   map.on('click', async (e) => {
     if (window.nfmTool?.(e)) { hoverPopup.remove(); return; } // the cross-section tool takes the click
     const reach = state.streams && pickReach(e.point);
@@ -469,7 +479,8 @@ function initMap() {
       const doubt = CONFIG.hatch500 && at.periods.includes(500) && window.nfmUnsureHere?.(huc?.properties.h) ? `<br><span class="sub">500-year flood: not reliable here. The flow behind it does not fit the 100-year flow.</span>` : '';
       clickPopup.setLngLat(e.lngLat).setHTML(`${official ? '<p class="by-fema"><b>FEMA:</b> <span>asking…</span></p>' : ''}<strong>${ours}</strong>${doubt}`
         + (at.z < 14 ? `<br><span class="sub">Zoomed out: somewhere in this ${isUS() ? `${fmt(at.cell / 0.3048)} ft` : `${fmt(at.cell)} m`} cell. Zoom in for the exact spot.</span>` : '')).addTo(map);
-      if (official) { const el = clickPopup.getElement().querySelector('.by-fema span'); window.nfmFemaZone([e.lngLat.lng, e.lngLat.lat]).catch(() => 'its service does not answer right now.').then((t) => { el.textContent = t; if (el.isConnected) clickPopup.setLngLat(clickPopup.getLngLat()); }); } // the box is wider now: place it anew
+      uncover();
+      if (official) { const el = clickPopup.getElement().querySelector('.by-fema span'); window.nfmFemaZone([e.lngLat.lng, e.lngLat.lat]).catch(() => 'its service does not answer right now.').then((t) => { el.textContent = t; if (el.isConnected) { clickPopup.setLngLat(clickPopup.getLngLat()); uncover(); } }); } // the box is wider now: place it anew
     } else clickPopup.remove();
   });
   map.on('error', (e) => {

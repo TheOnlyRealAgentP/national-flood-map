@@ -1,4 +1,4 @@
-"""FEMA's flood zones on the map.   python tests/fema_check.py --out DIR [--only fargo,far,nomap,down,slow,phone,photo]"""
+"""FEMA's flood zones on the map.   python tests/fema_check.py --out DIR [--only fargo,far,nomap,down,slow,phone,covered,photo]"""
 import argparse
 import os
 import subprocess
@@ -12,7 +12,7 @@ from playwright.sync_api import sync_playwright  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--out", required=True)
-ap.add_argument("--only", default="fargo,far,nomap,down,slow,phone,photo")
+ap.add_argument("--only", default="fargo,far,nomap,down,slow,phone,covered,photo")
 ap.add_argument("--port", default="8091")
 ap.add_argument("--site", default="", help="test this address and not the local copy")
 args = ap.parse_args()
@@ -106,6 +106,12 @@ try:
             switch_on(g)
             g.wait_for_function("/does not answer/.test(document.querySelector('#fema-state').textContent)")
             check("FEMA down: said so, our map stays", not g.errors, g.inner_text("#fema-state"))
+            g.unroute("**/hazards.fema.gov/**")
+            g.evaluate("window.__nfm.map.panBy([30, 0], { duration: 0 })")
+            g.wait_for_timeout(1500)
+            g.wait_for_function("window.__nfmFema.open === 0 && window.__nfm.map.areTilesLoaded()")
+            g.wait_for_timeout(1500)
+            check("FEMA back: a small move of the map brings the zones", purple(g) > 1 and "does not answer" not in g.inner_text("#fema-state"), f"{purple(g)} % purple, {g.inner_text('#fema-state')}")
             g.context.close()
         if "slow" in todo:
             g = page_at(b, "#map=14/46.858/-96.785", 1920, 1080)
@@ -148,6 +154,33 @@ try:
             check("phone: the box with FEMA's zone is in full view", seen, g.inner_text(".maplibregl-popup-content").replace("\n", " | "))
             check("phone: no sideways scroll", g.evaluate("document.documentElement.scrollWidth") <= 390)
             g.context.close()
+        if "covered" in todo:  # the box of a click must lie free beside the panels that open with it
+            free = """() => { const e = document.querySelector('.maplibregl-popup-content'), r = e?.getBoundingClientRect(); if (!r) return null; let hidden = 0;
+              for (const u of [0.03, 0.5, 0.97]) for (const v of [0.06, 0.5, 0.94]) { const q = document.elementFromPoint(r.left + r.width * u, r.top + r.height * v); if (!q || !q.closest('.maplibregl-popup')) hidden++; } return { hidden, left: Math.round(r.left), right: Math.round(r.right), bottom: Math.round(r.bottom) }; }"""
+            wet = """([x0, x1, y0, y1]) => (async () => { const m = window.__nfm.map, b = m.getCanvas().getBoundingClientRect(); for (let y = y1; y > y0; y -= 7) for (let x = x1; x > x0; x -= 7) { const q = { x: x - b.left, y: y - b.top }; if (document.elementFromPoint(x, y) !== m.getCanvas() || pickReach(q)) continue;
+              const f = await floodAt(m.unproject([q.x, q.y])); if (f?.periods.length) return [x, y]; } return null; })()"""
+            for name, w, h, mobile, zones, spots in (("computer", 1280, 800, False, False, [(1040, 1215, 200, 700), (345, 480, 200, 700)]), ("computer with FEMA", 1280, 800, False, True, [(1200, 620), (350, 400)]), ("narrow window", 1024, 768, False, True, [(960, 600)]), ("phone", 390, 844, True, False, [(20, 330, 520, 780)])):
+                g = page_at(b, "#map=13/46.848/-96.790", w, h, mobile)
+                if zones:
+                    switch_on(g)
+                for n, spot in enumerate(spots):
+                    at = list(spot) if len(spot) == 2 else g.evaluate(wet, list(spot))
+                    if not at:
+                        check(f"{name}: a flooded place to click was found", False, spot)
+                        continue
+                    g.mouse.click(*at)
+                    g.wait_for_selector(".maplibregl-popup-content")
+                    if zones:
+                        g.wait_for_function("!/asking/.test(document.querySelector('.by-fema span')?.textContent || 'asking')")
+                    g.wait_for_timeout(900)
+                    r = g.evaluate(free)
+                    check(f"{name}, place {n + 1}: the click box lies free beside the panel", r and r["hidden"] == 0 and r["left"] >= 0 and r["right"] <= w and g.is_visible("#panel-right"), (at, r))
+                    g.screenshot(path=os.path.join(args.out, f"covered-{name.replace(' ', '-')}-{n + 1}.png"), timeout=200000)
+                    g.click("#close-right")
+                    g.evaluate("window.__nfm.map.jumpTo({ center: [-96.790, 46.848], zoom: 13 })")
+                    g.wait_for_timeout(1500)
+                check(f"{name}: no page errors", not g.errors, g.errors or "")
+                g.context.close()
         if "photo" in todo:
             g = page_at(b, "#map=14/46.858/-96.785")
             switch_on(g)

@@ -29,6 +29,7 @@ function openBeside() {
   for (const el of [bar, top]) for (const n of ['click', 'dblclick', 'mousedown', 'touchstart', 'wheel']) el.addEventListener(n, (e) => e.stopPropagation()); // the map below must not feel it
   const where = () => ({ center: map.getCenter(), zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() });
   beside.map = new maplibregl.Map({ container: box, style: besideStyle(), ...where(), interactive: false, attributionControl: false, minZoom: 1.5, maxZoom: 17 });
+  beside.map.on('error', (e) => { console.warn('map on the right:', e?.error?.message || e); besideNote(); });
   beside.sync = () => beside.map.jumpTo(where()); map.on('move', beside.sync); map.on('moveend', besideNote); map.on('resize', placeBar);
   const set = (v) => { beside.at = Math.max(0.03, Math.min(0.97, v)); placeBar(); };
   bar.addEventListener('pointerdown', (e) => {
@@ -40,7 +41,7 @@ function openBeside() {
 }
 function besideNote() {
   const p = $('#beside-top p'); if (!p) return;
-  const t = beside.right === 'fema' ? (map.getZoom() < FEMA_ZOOM ? 'Zoom in closer to see FEMA’s zones.' : 'FEMA NFHL. No purple does not mean safe.') : beside.right === '500' ? 'The 500-year flood exists in 171 watersheds only.' : beside.right === 'satellite' ? 'Picture: USGS The National Map.' : '';
+  const t = beside.right === 'fema' ? (map.getZoom() < FEMA_ZOOM ? 'Zoom in closer to see FEMA’s zones.' : fema.failed ? 'FEMA’s map service does not answer right now. Zones are missing. Move the map to try again.' : fema.slow ? 'Waiting for FEMA’s map service…' : 'FEMA NFHL. No purple does not mean safe.') : beside.right === '500' ? 'The 500-year flood exists in 171 watersheds only.' : beside.right === 'satellite' ? 'Picture: USGS The National Map.' : '';
   p.textContent = t; p.hidden = !t;
 }
 function closeBeside() {
@@ -49,6 +50,7 @@ function closeBeside() {
   for (const id of ['#map-right', '#beside-bar', '#beside-top']) $(id)?.remove();
   document.body.classList.remove('beside'); $('#btn-beside').setAttribute('aria-pressed', 'false');
 }
+window.nfmBesideNote = besideNote;
 window.nfmRestyled = () => beside.map?.setStyle(besideStyle(), { diff: true });
 
 /* the two buttons under the zoom buttons */

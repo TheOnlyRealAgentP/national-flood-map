@@ -48,7 +48,7 @@ try:
             errors = []
             g.on("pageerror", lambda e: errors.append(str(e)[:200]))
             # an outside service that fails once is asked again by the page; only the page's own errors count
-            outside = ("nationalmap.gov", "fema.gov", "openfreemap.org", "huggingface.co", "usgs.gov")
+            outside = ("nationalmap.gov", "fema.gov", "openfreemap.org", "huggingface.co", "usgs.gov", "fema.js")
             g.on("console", lambda m: errors.append(m.text[:200]) if m.type == "error" and not any(o in m.text + str(m.location.get("url", "")) for o in outside) else None)
             g.goto(BASE + "#map=14/46.858/-96.785", wait_until="domcontentloaded")
             g.wait_for_function("window.__nfm?.map?.isStyleLoaded() && window.__nfm.map.areTilesLoaded()")
@@ -111,6 +111,22 @@ try:
             check(f"{name}: closed without a trace", g.evaluate("!document.querySelector('#map-right') && !document.querySelector('#beside-bar') && !window.__nfmTools.beside.map"))
             check(f"{name}: no errors", not errors, errors[:3] or "")
             c.close()
+        # FEMA does not answer: side by side must say so and not show an empty map in silence
+        c = b.new_context(viewport={"width": 1280, "height": 800})
+        g = c.new_page()
+        g.set_default_timeout(300000)
+        g.route("**/NFHL/MapServer/export**", lambda r: r.abort())
+        g.goto(BASE + "#map=14/46.858/-96.785", wait_until="domcontentloaded")
+        g.wait_for_function("window.__nfm?.map?.isStyleLoaded() && window.__nfm.map.areTilesLoaded()")
+        g.click("#btn-beside")
+        g.wait_for_function("/does not answer/.test(document.querySelector('#beside-top p')?.textContent || '')")
+        check("FEMA down: side by side says that the zones are missing", "Zones are missing" in g.inner_text("#beside-top p"), g.inner_text("#beside-top p"))
+        g.unroute("**/NFHL/MapServer/export**")
+        g.evaluate("window.__nfm.map.panBy([40, 0], { duration: 0 })")
+        g.wait_for_function("/No purple/.test(document.querySelector('#beside-top p')?.textContent || '') && window.__nfmFema.open === 0 && window.__nfmTools.beside.map.areTilesLoaded()")
+        g.wait_for_timeout(1500)
+        check("FEMA back: after moving the map the zones are there", g.evaluate(HALVES)["right"][1] > 0.5)
+        c.close()
         b.close()
 finally:
     server.terminate()
