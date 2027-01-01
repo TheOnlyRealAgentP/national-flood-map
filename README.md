@@ -77,6 +77,12 @@ python tests/ras_check.py DIR/ras3/expected.json test.g01   # after an import in
 the browser. Place, map with FEMA's zones, section, FEMA's level first, flows and levels with the gauge check, limits, sources and how to cite.
 `report.js` makes it in the browser; title and note stay there. Test: `python tests/report_check.py --out DIR` (needs poppler).
 
+## Measuring and side by side
+
+Two buttons under the zoom buttons. `measure.js`: click along a line for its length, from three points on also the area, on the
+ellipsoid. `compare.js`: a second map on the right of a bar that can be moved, with FEMA's zones alone, one flood alone or the
+satellite picture. Test: `python tests/tools_check.py --out DIR` (needs pyproj).
+
 ## Flood areas for GIS
 
 *Export*, then *Flood areas for GIS*: the part of the map on screen, an area drawn by hand, or a whole watershed,

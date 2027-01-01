@@ -43,7 +43,9 @@ try:
             g.set_default_timeout(300000)
             errors = []
             g.on("pageerror", lambda e: errors.append(str(e)[:200]))
-            g.on("console", lambda m: errors.append(m.text[:200]) if m.type == "error" else None)
+            # an outside service that fails once is asked again by the page; only the page's own errors count
+            outside = ("nationalmap.gov", "fema.gov", "openfreemap.org", "huggingface.co", "usgs.gov")
+            g.on("console", lambda m: errors.append(m.text[:200]) if m.type == "error" and not any(o in m.text + str(m.location.get("url", "")) for o in outside) else None)
             g.goto(BASE + "#map=13/28.06/-98.10", wait_until="domcontentloaded")
             g.wait_for_function("window.__nfm?.map?.isStyleLoaded() && window.__nfm.map.areTilesLoaded()")
             g.evaluate("loadFlows().then(() => true)")

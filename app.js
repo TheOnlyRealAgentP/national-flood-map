@@ -18,6 +18,8 @@ const CONFIG = {
   stages: new URL('data/stages/', location.href).href,
   hfPage: 'https://huggingface.co/datasets/TheOnlyRealAgentP/national-flood-map-data',
   site: new URL('./', location.href).href,
+  // THE SWITCH: true hatches the 500-year flood where its flow is not to be relied on (unsure.js). ?hatch shows it without the switch.
+  hatch500: false || new URLSearchParams(location.search).has('hatch'),
 };
 
 const PERIODS = [2, 5, 10, 25, 50, 100, 500];
@@ -151,6 +153,13 @@ function rebuildLut() {
   LUT = lut;
 }
 
+/** Colors for one flood alone. */
+function lutOf(bit) {
+  const lut = new Uint8ClampedArray(256 * 4), c = hexRgb(SINGLE[themeKey()]);
+  for (let v = 1; v < 256; v++) if (v >> bit & 1) lut.set([...c, 255], v * 4);
+  return lut;
+}
+
 async function emptyPng() {
   if (!EMPTY_PNG) {
     const c = new OffscreenCanvas(1, 1);
@@ -184,14 +193,16 @@ async function tileValues(z, x, y, signal) {
 }
 
 maplibregl.addProtocol('flood', async (params, abort) => {
-  const m = params.url.match(/^flood:\/\/v\d+\/(\d+)\/(\d+)\/(\d+)/);
-  const [z, x, y] = m.slice(1).map(Number);
+  const m = params.url.match(/^flood:\/\/v\d+(?:p(\d+))?\/(\d+)\/(\d+)\/(\d+)/); // p: one flood alone, for side by side
+  const [z, x, y] = m.slice(2).map(Number), alone = m[1] ? PERIODS.indexOf(Number(m[1])) : -1;
   const vals = await tileValues(z, x, y, abort.signal);
   if (!vals) return { data: await emptyPng() };
   const n = Math.round(Math.sqrt(vals.length));
   const img = new ImageData(n, n);
-  const out = img.data, lut = LUT;
+  const out = img.data, lut = alone < 0 ? LUT : lutOf(alone);
   let any = false;
+  const unsure = CONFIG.hatch500 && (state.mode === 'single' ? state.single === 500 : state.enabled.has(500) || alone === 6) ? await window.nfmUnsure(vals, z, x, y) : null;
+  if (unsure) return { data: await hatchedTile(vals, n, lut, unsure, z) };
   for (let i = 0, j = 0; i < vals.length; i++, j += 4) {
     const v = vals[i];
     if (v) { const k = v * 4; if (lut[k + 3]) { out[j] = lut[k]; out[j + 1] = lut[k + 1]; out[j + 2] = lut[k + 2]; out[j + 3] = 255; any = true; } }
@@ -400,6 +411,7 @@ function initMap() {
   window.nfmReady?.();
   window.nfmFlowsReady?.();
   window.nfmFemaReady?.();
+  window.nfmToolsReady?.();
 
   // thin loading bar while tiles are in flight (shown only if loading lasts > 250 ms)
   let loadT = null;
@@ -454,7 +466,8 @@ function initMap() {
     const at = await floodAt(e.lngLat);
     if (at && (at.periods.length || official)) {
       const ours = at.periods.length ? `Floods at the ${at.periods.map((p) => p + '-').join(', ').replace(/-$/, '')}-year flood${at.periods.length > 1 ? 's' : ''}` : 'Not flooded on this map';
-      clickPopup.setLngLat(e.lngLat).setHTML(`${official ? '<p class="by-fema"><b>FEMA:</b> <span>asking…</span></p>' : ''}<strong>${ours}</strong>`
+      const doubt = CONFIG.hatch500 && at.periods.includes(500) && window.nfmUnsureHere?.(huc?.properties.h) ? `<br><span class="sub">500-year flood: not reliable here. The flow behind it does not fit the 100-year flow.</span>` : '';
+      clickPopup.setLngLat(e.lngLat).setHTML(`${official ? '<p class="by-fema"><b>FEMA:</b> <span>asking…</span></p>' : ''}<strong>${ours}</strong>${doubt}`
         + (at.z < 14 ? `<br><span class="sub">Zoomed out: somewhere in this ${isUS() ? `${fmt(at.cell / 0.3048)} ft` : `${fmt(at.cell)} m`} cell. Zoom in for the exact spot.</span>` : '')).addTo(map);
       if (official) { const el = clickPopup.getElement().querySelector('.by-fema span'); window.nfmFemaZone([e.lngLat.lng, e.lngLat.lat]).catch(() => 'its service does not answer right now.').then((t) => { el.textContent = t; if (el.isConnected) clickPopup.setLngLat(clickPopup.getLngLat()); }); } // the box is wider now: place it anew
     } else clickPopup.remove();
@@ -501,6 +514,7 @@ function floodOpacity() {
 function restyle() {
   if (!map) return;
   map.setStyle(buildStyle(), { diff: true });
+  window.nfmRestyled?.();
   document.body.classList.toggle('dark-map', isDark());
 }
 
@@ -537,6 +551,7 @@ function renderLegend() {
   $('#note-500').textContent = has500
     ? `500-year extents exist only where the LP-III method was used (${fmt(has500)} watersheds). Elsewhere the 100-year flood is the largest.`
     : '';
+  if (has500 && CONFIG.hatch500) $('#note-500').innerHTML += ' <span class="hatch-key"></span>Hatched: 500-year flood, not reliable there.';
   $('#coverage-legend').innerHTML = Object.entries(STATUS).map(([k, s]) =>
     `<li><span class="sw" style="background:${s.color};opacity:.7"></span>${s.label}<span class="chance">${fmt(STATS?.coverage.status[k] || 0)}</span></li>`).join('');
 }
