@@ -915,9 +915,9 @@ function highlightName(name) {
 
 /* ------------------------------------------------------------------ small SVG charts */
 function barChart(items, unit) {
-  const W = 320, H = 150, L = 44, B = 22, T = 8;
+  const W = 320, H = 150, B = 22, T = 8;
   const max = Math.max(...items.map((d) => d.v), 0) || 1;
-  const nice = niceMax(max);
+  const nice = niceMax(max), L = Math.max(44, 10 + 6.4 * fmtSig(nice).length);
   const bw = (W - L) / items.length;
   const y = (v) => T + (H - T - B) * (1 - v / nice);
   const ticks = [0, nice / 2, nice];

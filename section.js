@@ -154,7 +154,10 @@ function profileSvg(s, { W, H, flood = section.flood, forFile = false }) {
   const dir = s.flow > 0 ? 'left to right, looking downstream' : s.flow < 0 ? 'left to right, looking UPSTREAM' : 'direction of flow not known';
   const tall = `drawn ${fmt(sy / sx, sy / sx < 10 ? 1 : 0)}× too tall${flat}`, lead = W < 480 ? dir[0].toUpperCase() + dir.slice(1) : `Station, ${u}: ${dir}`;
   if (W < 480) out.push(text(L - 40, base + floods.length * band + 35, `${lead}.`, `fill="${soft}"`), text(L - 40, base + floods.length * band + 49, `${tall[0].toUpperCase() + tall.slice(1)}.`, `fill="${soft}"`));
-  else out.push(text(L, base + floods.length * band + 35, `${lead}. ${tall[0].toUpperCase() + tall.slice(1)}.`, `fill="${soft}"`));
+  else { // one line, the longest wording that fits
+    const up = (t) => `${t[0].toUpperCase()}${t.slice(1)}.`, says = [`${lead}. ${up(tall)}`, `${up(dir)} ${up(tall)}`, `${lead}. ${up(tall.replace(flat, ''))}`, `${up(dir)} ${up(tall.replace(flat, ''))}`];
+    out.push(text(L, base + floods.length * band + 35, says.find((t) => t.length * 5.8 < W - L - 8) || says.at(-1), `fill="${soft}"`));
+  }
   // water of the chosen flood, only where a level is given
   if (Number.isFinite(water) && !s.rough) {
     for (const [a, b] of runs((i) => i >= pick.first && i <= pick.last && s.z[i] < water)) out.push(`<path d="${path(a, b)}L${x(s.st[b]).toFixed(1)},${y(water).toFixed(1)}L${x(s.st[a]).toFixed(1)},${y(water).toFixed(1)}Z" fill="${blue}" fill-opacity=".22" stroke="none"/>`);
