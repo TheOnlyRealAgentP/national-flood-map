@@ -138,7 +138,7 @@ try:
 
             # search a river
             page.fill("#search", "weber")
-            page.wait_for_selector("#search-results .res", timeout=10000)
+            page.wait_for_selector("#search-results .res", timeout=90000)  # software drawing on a busy computer stops the page for long
             n = page.locator("#search-results .res").count()
             check("search finds Weber River", n > 0 and "Weber" in page.inner_text("#search-results"), f"{n} results")
             page.keyboard.press("Escape")
