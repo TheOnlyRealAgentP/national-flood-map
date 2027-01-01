@@ -1124,8 +1124,11 @@ function chooseSearch(i) {
 }
 
 function bindSearch() {
-  const input = $('#search'), hint = () => { input.placeholder = innerWidth < 560 ? 'Place, river, watershed, HUC8' : innerWidth < 1150 ? 'Search a place, river or watershed' : 'Search a place, river, watershed or HUC8 code'; };
-  hint(); addEventListener('resize', hint);
+  const input = $('#search'), pen = document.createElement('canvas').getContext('2d'), hint = () => { // the longest hint that fits
+    const c = getComputedStyle(input), room = input.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) - 4; pen.font = c.font;
+    input.placeholder = ['Search a place, river, watershed or HUC8 code', 'Search a place, river or watershed', 'Place, river, watershed', 'Search'].find((t) => pen.measureText(t).width <= room) || '';
+  };
+  hint(); addEventListener('resize', hint); document.fonts?.ready.then(hint);
   input.addEventListener('input', debounce(() => runSearch(input.value.trim()), 250));
   input.addEventListener('keydown', (e) => {
     const opts = $$('#search-results .res');

@@ -40,11 +40,11 @@ function flowText(id, number) {
 /* ---------------------------------------------------------------- marks on the map */
 const flowInk = () => (isDark() ? { low: '#cf8a24', high: '#17a894' } : { low: '#b45309', high: '#00897b' });
 window.nfmFlowLayers = () => {
-  const ink = flowInk(), wide = ['interpolate', ['linear'], ['zoom'], 7, 5, 11, 9, 14, 12, 17, 15];
+  const ink = flowInk(), wide = ['interpolate', ['linear'], ['zoom'], 7, 6, 11, 11, 14, 18, 17, 26];
   const layer = (id, n, dash) => ({ id, type: 'line', source: 'streams', 'source-layer': 'streams', minzoom: 7, layout: { visibility: state.flowCheck ? 'visible' : 'none' },
     paint: { 'line-color': ink[id.slice(5)], 'line-width': wide, 'line-dasharray': dash, 'line-opacity': ['case', ['==', ['feature-state', 'off'], n], 0.85, 0] } });
   // short strokes across the river: far apart where the flow is too small, close together where it is too large
-  return [layer('flow-low', -1, [0.12, 1]), layer('flow-high', 1, [0.12, 0.42])];
+  return [layer('flow-low', -1, [0.1, 0.9]), layer('flow-high', 1, [0.1, 0.34])];
 };
 const marked = new Set();
 function markFlows() {

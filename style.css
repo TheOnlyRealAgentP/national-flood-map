@@ -421,12 +421,12 @@ html[style*="--left-w: 0px"] .dock { left: 12px; }
 .dock-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 390px; }
 .xs-left { min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 8px 4px 6px 12px; }
 .xs-side { overflow: auto; border-left: 1px solid var(--border); padding: 8px 12px 12px; font-size: 13px; }
-.xs-side h3 { font-size: 13px; margin: 12px 0 4px; }
+.xs-side h3 { font-size: 13px; margin: 14px 0 4px; letter-spacing: 0; word-spacing: .06em; }
 .xs-side h3:first-child { margin-top: 0; }
 .xs-side h3[style] { color: var(--c); }
 .xs-side p { margin: 4px 0; }
 .xs-side .tbl { font-size: 12.5px; margin: 0; }
-.xs-side .tbl td { vertical-align: top; }
+.xs-side .tbl td { vertical-align: baseline; }
 .xs-side .tbl b { white-space: nowrap; }
 .xs-ours label { white-space: nowrap; cursor: pointer; }
 .xs-ours input { accent-color: var(--accent); margin: 0 4px 0 0; vertical-align: -1px; }
