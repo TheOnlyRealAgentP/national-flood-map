@@ -262,6 +262,14 @@ Needs the FIMserv project on the other computer. Until then the page warns at ea
 4. Test against FEMA's sections in ten such watersheds, chosen before looking, before anything is mapped again.
 Until then the page says at each such reach that the flood may be too small or missing.
 
+### Downloads (2027-01-01)
+
+- Areas: the visible part of the map, a drawn outline, a watershed. Limit 400 tiles at zoom 14.
+- Largest watershed by flooded area tried (08080202, 1,659 km2 in the 100-year flood): 8 s, 6.4 MB as GeoPackage in the ZIP.
+- Checked: cells against the published GeoTIFF (watersheds the same, drawn areas within 0.3%), shapes valid,
+  all four formats in the same place, all 106 state plane zones within 0.001 ft of PROJ.
+- Not done: stream lines as a second layer, a GeoTIFF cut to the drawn area.
+
 ### Known
 
 - MapLibre 5.6.0 sometimes loses one frame on a long flight in globe view (`_updateRetainedTiles`, "reading 'key'"). The map arrives as it should.

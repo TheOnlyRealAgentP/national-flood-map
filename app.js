@@ -409,6 +409,7 @@ function initMap() {
     renderShareLegend(); renderMiniLegend();
     if (innerWidth <= 760) $('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show');
   });
+  map.on('moveend', () => window.nfmMoved?.());
   let wasOut = null;
   map.on('zoomend', () => {
     const out = map.getZoom() < HANDOFF_ZOOM;
@@ -674,6 +675,7 @@ function bindControls() {
   $$('[data-export]').forEach((b) => b.addEventListener('click', () => {
     const k = b.dataset.export;
     if (k === 'png') exportPng();
+    if (k === 'gis') window.nfmGet();
     if (k === 'huc') selectHuc(state.selectedHuc, { fly: false, scrollTo: 'downloads' });
     if (k === 'stats') downloadStatsCsv();
     if (k === 'catalog') downloadCatalogCsv();
@@ -762,9 +764,11 @@ function bindHucList() {
 function openDetails(html) {
   $('#details').innerHTML = html;
   $('#panel-right').hidden = false;
+  window.nfmPanel?.();
 }
 function closeDetails() {
   $('#panel-right').hidden = true;
+  window.nfmPanel?.();
   state.selectedHuc = null; state.selectedReach = null; state.redraw = null;
   setHashParam('huc', null);
   if (map) { map.setFilter('huc8-sel', ['==', ['get', 'h'], '']); map.setFilter('streams-sel', ['==', ['get', 'id'], -1]); }
@@ -792,6 +796,7 @@ async function selectHuc(h, opts = {}) {
   state.redraw = () => selectHuc(h, { fly: false });
   openDetails(hucHtml(c));
   bindChartTips($('#details'));
+  $('#details [data-gis]')?.addEventListener('click', () => window.nfmGet('shed'));
   $('#details [data-meta]')?.addEventListener('click', () => downloadBlob(`${h}_metadata.json`, JSON.stringify(hucMetadata(c), null, 2), 'application/json'));
   if (opts.scrollTo) $('#details #downloads')?.scrollIntoView({ behavior: 'smooth' });
 }
@@ -818,7 +823,7 @@ function hucHtml(c) {
     return head + kv([...kvBase, ...(c.m ? [['Method', c.m], ['HAND release', c.hv]] : [])]) + `<p class="msg">${why}</p>`;
   }
   const periods = c.p;
-  const bars = periods.map((p) => ({ k: `${p}-yr`, v: areaIn(c.w[String(p)] ?? 0), tip: `${p}-year: ${uArea(c.w[String(p)], 1)}` }));
+  const bars = periods.map((p) => ({ k: String(p), v: areaIn(c.w[String(p)] ?? 0), tip: `${p}-year: ${uArea(c.w[String(p)], 1)}` }));
   const covTxt = c.cov == null ? '' : `${fmt(c.cov, 1)}% of reaches`;
   const rows = [
     ...kvBase,
@@ -833,11 +838,12 @@ function hucHtml(c) {
   const base = CONFIG.dataBase;
   const anyWet = Object.values(c.w || {}).some((v) => v > 0);
   return head + kv(rows)
-    + (anyWet ? `<div class="section-title">Flooded area by return period</div>` + barChart(bars, areaUnit())
+    + (anyWet ? `<div class="section-title">Flooded area by return period, years</div>` + barChart(bars, areaUnit())
       : '<p class="msg">The model found no flooding beyond the channel at any return period here (a small coastal watershed).</p>')
     + table(['Return period', 'Annual chance', `Flooded, ${areaUnit()}`], periods.map((p) => [`${p}-year`, CHANCE[p], fmt(areaIn(c.w[String(p)]), 2)]))
     + `<div class="section-title" id="downloads">Downloads</div>
       <div class="downloads">
+        ${anyWet ? '<button data-gis>Flood areas for GIS<small>GeoPackage, Shapefile, GeoJSON, KML</small></button>' : ''}
         ${anyWet ? `<a href="${base}cogs/${c.h}.tif" download>Flood extent GeoTIFF<small>bit mask, all periods</small></a>` : ''}
         <a href="${base}reaches/${c.h}.csv" download>Reach table (CSV)<small>${fmt(c.r)} reaches</small></a>
         <button data-meta>Metadata (JSON)<small>this watershed</small></button>
@@ -1161,10 +1167,10 @@ function openStats() {
     [fmt(s.network.gaged), 'reaches with a USGS gauge'],
   ];
   const bars = PERIODS.filter((p) => s.flooded_km2[String(p)] > 0).map((p) => ({
-    k: `${p}-yr`, v: areaIn(s.flooded_km2[String(p)]), tip: `${p}-year: ${uArea(s.flooded_km2[String(p)])} in ${fmt(s.periods[String(p)].hucs)} watersheds` }));
+    k: String(p), v: areaIn(s.flooded_km2[String(p)]), tip: `${p}-year: ${uArea(s.flooded_km2[String(p)])} in ${fmt(s.periods[String(p)].hucs)} watersheds` }));
   const body = `<div class="tiles">${tiles.map(([v, k]) => `<div class="tile"><div class="v">${v}</div><div class="k">${k}</div></div>`).join('')}</div>
     <div class="grid2">
-      <div><div class="section-title">Total flooded area by return period</div>${barChart(bars, areaUnit())}
+      <div><div class="section-title">Total flooded area by return period, years</div>${barChart(bars, areaUnit())}
         <p class="note">500-year covers only the ${fmt(s.periods['500'].hucs)} LP-III watersheds, so it is not comparable with the other bars.</p></div>
       <div><div class="section-title">How the watersheds were mapped</div>
         ${table(['Method', 'Watersheds'], Object.entries(s.methods).map(([k, v]) => [k, fmt(v)]))}

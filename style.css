@@ -307,6 +307,7 @@ dialog.sheet::backdrop { background: rgba(0,0,0,.35); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .btn.primary:hover { background: var(--accent-ink); }
 :root[data-theme="dark"] .btn.primary, .dark-map .btn.primary { color: #0b0b0b; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .btn.primary { color: #0b0b0b; } }
 
 /* ---------- zoomed-out legend ---------- */
 .share-legend { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); }
@@ -485,4 +486,38 @@ html[style*="--left-w: 0px"] .dock { left: 12px; }
   .xs-ours td { border: 0; padding: 1px 0; }
   .xs-ours td:nth-child(2)::before { content: "left "; color: var(--muted); } .xs-ours td:nth-child(3)::before { content: "right "; color: var(--muted); }
   .xs-ours td:nth-child(4) { grid-column: 1 / -1; text-align: left; padding-left: 20px; }
+}
+
+/* ---------- flood areas as files ---------- */
+.get fieldset { border: 0; margin: 14px 0 0; padding: 0; }
+.get legend { padding: 0; margin-bottom: 4px; font-size: 13px; font-weight: 600; }
+.pick { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; cursor: pointer; }
+.pick input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent); }
+.pick b { display: block; font-weight: 500; }
+.pick small { display: block; color: var(--text-2); font-size: 12px; }
+.pick.off { opacity: .55; cursor: not-allowed; }
+.get .pick + .btn { margin: 2px 0 6px 26px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips label { position: relative; cursor: pointer; }
+.chips input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.chips span { display: block; padding: 6px 10px; border: 1px solid var(--border); border-radius: 16px; font-size: 13px; color: var(--text-2); }
+.chips input:checked + span { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-ink); font-weight: 500; }
+.chips input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+.get-go { margin: 16px 0 4px; }
+.get-go > .btn { width: 100%; height: 42px; justify-content: center; text-decoration: none; }
+.get-go progress { display: block; width: 100%; height: 6px; margin: 8px 0 10px; accent-color: var(--accent); }
+.get-go p { margin: 0 0 6px; }
+.get-go details { margin-top: 8px; font-size: 13px; }
+.get-go summary { cursor: pointer; color: var(--accent-ink); padding: 4px 0; }
+.get-list { list-style: none; margin: 0 0 10px; padding: 0; font-size: 13px; }
+.get-list li { padding: 2px 0; overflow-wrap: anywhere; }
+.draw-bar { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 14; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 16px); padding: 8px 8px 8px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); }
+.draw-bar p { margin: 0 6px 0 0; min-width: 0; }
+.draw-bar .btn { flex: none; }
+.drawing .panel.right, .drawing .dock, .drawing .mini-legend { display: none; }
+@media (max-width: 760px) {
+  .draw-bar { left: 8px; right: 8px; bottom: 8px; transform: none; flex-wrap: wrap; }
+  .draw-bar p { flex: 1 0 100%; }
+  .draw-bar .btn { flex: 1; height: 42px; justify-content: center; border-color: var(--border); }
+  .pick { padding: 9px 0; } .chips span { padding: 9px 12px; }
 }

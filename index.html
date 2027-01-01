@@ -51,6 +51,7 @@
     <div class="menu-wrap">
       <button class="btn" id="btn-export" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 17v3h16v-3"/></svg><span>Export</span></button>
       <div class="menu" id="export-menu" hidden>
+        <button data-export="gis">Flood areas for GIS<small>GeoPackage, Shapefile, GeoJSON, KML</small></button>
         <button data-export="png">Map image (PNG)<small>Current view with legend</small></button>
         <button data-export="huc">Selected watershed<small>Flood GeoTIFF, reach table, metadata</small></button>
         <button data-export="stats">Statistics (CSV)<small>By state, region and stream order</small></button>
@@ -71,6 +72,7 @@
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 8l10 5 10-5-10-5zm-10 9 10 5 10-5M2 16l10 5 10-5"/></svg><span>Layers</span>
   </button>
   <div class="mini-legend" id="mini-legend" hidden></div>
+  <div class="draw-bar" id="draw-bar" role="group" aria-label="Drawing an area" hidden></div>
   <aside class="panel left" id="panel-left" aria-label="Layers and legend">
     <button class="icon-btn collapse" id="btn-collapse-left" aria-label="Hide panel" title="Hide panel">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
@@ -289,6 +291,8 @@
 <script src="flows.js"></script>
 <script src="section-data.js"></script>
 <script src="section.js"></script>
+<script src="zip.js"></script>
 <script src="section-export.js"></script>
+<script src="download.js"></script>
 </body>
 </html>

@@ -14,7 +14,7 @@ fn main() {
         }
     }).collect();
     let fields = ["period_yr", "cells", "label"];
-    std::fs::write(format!("{dir}/sample.gpkg"), geopackage("flood_extent", "Sample", (4326, "", ""), "2026-12-31T00:00:00.000Z", &fields, &features)).unwrap();
+    std::fs::write(format!("{dir}/sample.gpkg"), geopackage("flood_extent", "Sample", ("EPSG", 4326, "", ""), "2026-12-31T00:00:00.000Z", &fields, &features)).unwrap();
     for (end, bytes) in ["shp", "shx", "dbf"].iter().zip(shapefile(&fields, &features)) {
         std::fs::write(format!("{dir}/sample.{end}"), bytes).unwrap();
     }

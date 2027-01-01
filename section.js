@@ -152,7 +152,7 @@ function profileSvg(s, { W, H, flood = section.flood, forFile = false }) {
   for (const v of niceTicks(x0 * k, s.st[i1] * k, Math.max(2, (right - L) / 90))) out.push(`<line x1="${x(v / k).toFixed(1)}" x2="${x(v / k).toFixed(1)}" y1="${T}" y2="${base + floods.length * band + 6}" stroke="${grid}"/>`, text(x(v / k), base + floods.length * band + 19, fmt(v), `text-anchor="middle" fill="${soft}"`));
   const flat = section.stretch === 'fit' && sy / sx > 40 ? ', this ground is nearly flat' : '';
   const dir = s.flow > 0 ? 'left to right, looking downstream' : s.flow < 0 ? 'left to right, looking UPSTREAM' : 'direction of flow not known';
-  const tall = `drawn ${fmt(sy / sx, sy / sx < 10 ? 1 : 0)}× too tall${flat}`, lead = W < 480 ? dir[0].toUpperCase() + dir.slice(1) : `Station, ${u}: ${dir}`;
+  const tall = `heights drawn ${fmt(sy / sx, sy / sx < 10 ? 1 : 0)}× larger than lengths${flat}`, lead = W < 480 ? dir[0].toUpperCase() + dir.slice(1) : `Station, ${u}: ${dir}`;
   if (W < 480) out.push(text(L - 40, base + floods.length * band + 35, `${lead}.`, `fill="${soft}"`), text(L - 40, base + floods.length * band + 49, `${tall[0].toUpperCase() + tall.slice(1)}.`, `fill="${soft}"`));
   else { // one line, the longest wording that fits
     const up = (t) => `${t[0].toUpperCase()}${t.slice(1)}.`, says = [`${lead}. ${up(tall)}`, `${up(dir)} ${up(tall)}`, `${lead}. ${up(tall.replace(flat, ''))}`, `${up(dir)} ${up(tall.replace(flat, ''))}`];

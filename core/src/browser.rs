@@ -83,3 +83,89 @@ pub unsafe extern "C" fn projected(p: *const f64, lonlat: *const f64, n: usize, 
     let (i, o) = (std::slice::from_raw_parts(lonlat, 2 * n), std::slice::from_raw_parts_mut(out, 2 * n));
     for k in 0..n { (o[2 * k], o[2 * k + 1]) = project::forward(p, i[2 * k], i[2 * k + 1]); }
 }
+
+// ---------------------------------------------------------------- downloads (download-worker.js)
+
+use crate::job::{Job, Target, Words};
+use std::cell::RefCell;
+
+thread_local! {
+    static JOB: RefCell<Option<Job>> = const { RefCell::new(None) };
+    static FILES: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
+}
+
+#[no_mangle]
+pub extern "C" fn bytes(n: usize) -> *mut u8 {
+    let mut v = Vec::<u8>::with_capacity(n);
+    let p = v.as_mut_ptr();
+    std::mem::forget(v);
+    p
+}
+
+/// # Safety
+/// `p` must come from `bytes(n)` with the same `n`.
+#[no_mangle]
+pub unsafe extern "C" fn release_bytes(p: *mut u8, n: usize) { drop(Vec::from_raw_parts(p, 0, n)); }
+
+/// Start a download. `floods` holds n pairs: bit in the cells, years.
+/// # Safety
+/// `floods` holds 2n numbers.
+#[no_mangle]
+pub unsafe extern "C" fn job_start(width: usize, left: f64, top: f64, floods: *const f64, n: usize) {
+    let f: Vec<(u32, i64)> = std::slice::from_raw_parts(floods, 2 * n).chunks(2).map(|p| (p[0] as u32, p[1] as i64)).collect();
+    FILES.with(|f| f.borrow_mut().clear());
+    JOB.with(|j| *j.borrow_mut() = Some(Job::new(width, left, top, &f)));
+}
+
+/// # Safety
+/// `cells` holds n bytes, whole rows.
+#[no_mangle]
+pub unsafe extern "C" fn job_rows(cells: *const u8, n: usize) {
+    JOB.with(|j| if let Some(j) = j.borrow_mut().as_mut() { j.rows(std::slice::from_raw_parts(cells, n)) });
+}
+
+/// Trace the outlines. `out` gets for each flood: cells, area (m2), polygons, points.
+/// # Safety
+/// `out` has room for 4 numbers for each flood.
+#[no_mangle]
+pub unsafe extern "C" fn job_finish(out: *mut f64) {
+    JOB.with(|j| if let Some(j) = j.borrow_mut().as_mut() {
+        j.finish();
+        let o = std::slice::from_raw_parts_mut(out, 4 * j.floods.len());
+        for (o, f) in o.chunks_mut(4).zip(&j.floods) { o.copy_from_slice(&[f.cells as f64, f.area, f.shapes.len() as f64, f.points() as f64]); }
+    });
+}
+
+/// Write a format: 0 GeoPackage, 1 Shapefile, 2 GeoJSON, 3 KML. `plane`: 7 projection parameters and units in a
+/// metre, or a first number of 0 for longitude and latitude. `words`: the fields of `Words` and then the KML colors,
+/// separated by the character 31. Returns how many files `job_file` has.
+/// # Safety
+/// `plane` holds 8 numbers, `words` n bytes of UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn job_write(format: u32, plane: *const f64, words: *const u8, n: usize) -> usize {
+    let p = std::slice::from_raw_parts(plane, 8);
+    let t = String::from_utf8_lossy(std::slice::from_raw_parts(words, n));
+    let t: Vec<&str> = t.split('\u{1f}').collect();
+    let w = Words { layer: t[0], about: t[1], authority: t[2], code: t[3].parse().unwrap_or(4326), system: t[4], wkt: t[5], made: t[6], source: t[7], limits: t[8] };
+    let to = if p[0] == 0.0 { Target::Degrees } else { Target::Plane { parameters: [p[0], p[1], p[2], p[3], p[4], p[5], p[6]], per_metre: p[7] } };
+    let files = JOB.with(|j| j.borrow().as_ref().map_or(Vec::new(), |j| match format {
+        0 => vec![j.geopackage(&to, &w)],
+        1 => j.shapefile(&to, &w).into(),
+        2 => vec![j.geojson(&w).into_bytes()],
+        _ => vec![j.kml(&w, &t[9..]).into_bytes()],
+    }));
+    FILES.with(|f| { *f.borrow_mut() = files; f.borrow().len() })
+}
+
+/// Where a written file lies; its length with `job_file_size`.
+#[no_mangle]
+pub extern "C" fn job_file(i: usize) -> *const u8 { FILES.with(|f| f.borrow().get(i).map_or(std::ptr::null(), |v| v.as_ptr())) }
+
+#[no_mangle]
+pub extern "C" fn job_file_size(i: usize) -> usize { FILES.with(|f| f.borrow().get(i).map_or(0, |v| v.len())) }
+
+#[no_mangle]
+pub extern "C" fn job_end() {
+    JOB.with(|j| *j.borrow_mut() = None);
+    FILES.with(|f| f.borrow_mut().clear());
+}

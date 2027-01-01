@@ -249,28 +249,29 @@ impl Database {
     }
 }
 
-/// `srs`: EPSG number, name and WKT. `made`: time as 2026-12-31T00:00:00.000Z. `about` goes to the description.
-pub fn geopackage(layer: &str, about: &str, srs: (i64, &str, &str), made: &str, fields: &[&str], features: &[Feature]) -> Vec<u8> {
+/// `srs`: authority, number, name and WKT of the coordinate system. `made`: time as 2026-12-31T00:00:00.000Z. `about` goes to the description.
+pub fn geopackage(layer: &str, about: &str, srs: (&str, i64, &str, &str), made: &str, fields: &[&str], features: &[Feature]) -> Vec<u8> {
     let mut db = Database::new();
     let t = |s: &str| Cell::Text(s.into());
     let b = if features.is_empty() { [0.0; 4] } else { bounds(all_points(features)) };
+    // srs_id is the row number, so the column itself is stored as nothing
     let mut systems = vec![(-1, vec![t("Undefined Cartesian SRS"), Cell::Null, t("NONE"), Cell::Int(-1), t("undefined"), t("undefined Cartesian coordinate reference system")]),
         (0, vec![t("Undefined geographic SRS"), Cell::Null, t("NONE"), Cell::Int(0), t("undefined"), t("undefined geographic coordinate reference system")])];
     let wgs84 = "GEOGCS[\"WGS 84\",DATUM[\"WGS_1984\",SPHEROID[\"WGS 84\",6378137,298.257223563,AUTHORITY[\"EPSG\",\"7030\"]],AUTHORITY[\"EPSG\",\"6326\"]],PRIMEM[\"Greenwich\",0],UNIT[\"degree\",0.0174532925199433],AUTHORITY[\"EPSG\",\"4326\"]]";
     let mut own = vec![(4326, vec![t("WGS 84 geodetic"), Cell::Null, t("EPSG"), Cell::Int(4326), t(wgs84), Cell::Null])];
-    if srs.0 != 4326 { own.push((srs.0, vec![t(srs.1), Cell::Null, t("EPSG"), Cell::Int(srs.0), t(srs.2), Cell::Null])); }
+    if srs.1 != 4326 { own.push((srs.1, vec![t(srs.2), Cell::Null, t(srs.0), Cell::Int(srs.1), t(srs.3), Cell::Null])); }
     own.sort_by_key(|s| s.0);
     systems.extend(own);
     let mut list = Vec::new();
     let mut table = |db: &mut Database, name: &str, sql: String, rows: &[(i64, Vec<Cell>)]| { let root = db.table(rows); list.push(("table", name.to_string(), name.to_string(), root, Some(sql))); };
     table(&mut db, "gpkg_spatial_ref_sys", "CREATE TABLE gpkg_spatial_ref_sys (srs_name TEXT NOT NULL,srs_id INTEGER NOT NULL PRIMARY KEY,organization TEXT NOT NULL,organization_coordsys_id INTEGER NOT NULL,definition TEXT NOT NULL,description TEXT)".into(), &systems);
     table(&mut db, "gpkg_contents", "CREATE TABLE gpkg_contents (table_name TEXT NOT NULL PRIMARY KEY,data_type TEXT NOT NULL,identifier TEXT UNIQUE,description TEXT DEFAULT '',last_change DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),min_x DOUBLE,min_y DOUBLE,max_x DOUBLE,max_y DOUBLE,srs_id INTEGER,CONSTRAINT fk_gc_r_srs_id FOREIGN KEY (srs_id) REFERENCES gpkg_spatial_ref_sys(srs_id))".into(),
-        &[(1, vec![t(layer), t("features"), t(layer), t(about), t(made), Cell::Real(b[0]), Cell::Real(b[1]), Cell::Real(b[2]), Cell::Real(b[3]), Cell::Int(srs.0)])]);
+        &[(1, vec![t(layer), t("features"), t(layer), t(about), t(made), Cell::Real(b[0]), Cell::Real(b[1]), Cell::Real(b[2]), Cell::Real(b[3]), Cell::Int(srs.1)])]);
     table(&mut db, "gpkg_geometry_columns", "CREATE TABLE gpkg_geometry_columns (table_name TEXT NOT NULL,column_name TEXT NOT NULL,geometry_type_name TEXT NOT NULL,srs_id INTEGER NOT NULL,z TINYINT NOT NULL,m TINYINT NOT NULL,CONSTRAINT pk_geom_cols PRIMARY KEY (table_name, column_name),CONSTRAINT uk_gc_table_name UNIQUE (table_name),CONSTRAINT fk_gc_tn FOREIGN KEY (table_name) REFERENCES gpkg_contents(table_name),CONSTRAINT fk_gc_srs FOREIGN KEY (srs_id) REFERENCES gpkg_spatial_ref_sys (srs_id))".into(),
-        &[(1, vec![t(layer), t("geom"), t("MULTIPOLYGON"), Cell::Int(srs.0), Cell::Int(0), Cell::Int(0)])]);
+        &[(1, vec![t(layer), t("geom"), t("MULTIPOLYGON"), Cell::Int(srs.1), Cell::Int(0), Cell::Int(0)])]);
     let kinds: String = fields.iter().enumerate().map(|(i, f)| format!(",\"{f}\" {}", match features.first().map(|x| &x.values[i]) { Some(Value::Int(_)) => "INTEGER", Some(Value::Real(_)) => "REAL", _ => "TEXT" })).collect();
     let rows: Vec<(i64, Vec<Cell>)> = features.iter().enumerate().map(|(i, f)| {
-        let mut r = vec![Cell::Null, Cell::Blob(blob(&f.shape, srs.0 as i32))];
+        let mut r = vec![Cell::Null, Cell::Blob(blob(&f.shape, srs.1 as i32))];
         r.extend(f.values.iter().map(|v| match v { Value::Int(i) => Cell::Int(*i), Value::Real(x) => Cell::Real(*x), Value::Text(s) => t(s) }));
         (i as i64 + 1, r)
     }).collect();
@@ -282,7 +283,6 @@ pub fn geopackage(layer: &str, about: &str, srs: (i64, &str, &str), made: &str, 
         let root = db.index(vec![(keys.iter().map(|k| k.to_string()).collect(), 1)]);
         list.push(("index", name.into(), of.into(), root, None));
     }
-    // the record of gpkg_spatial_ref_sys has its key in the row number, so the column itself is stored as nothing
     db.finish(list)
 }
 

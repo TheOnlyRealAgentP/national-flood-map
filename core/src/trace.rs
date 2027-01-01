@@ -35,90 +35,88 @@ fn turn(ring: &[Corner]) -> i64 {
     ring.windows(2).map(|w| w[1].0 as i64 * w[0].1 as i64 - w[0].0 as i64 * w[1].1 as i64).sum()
 }
 
-/// Polygons of the wet cells of a grid. `wet(column, row)` is asked once for each cell, row by row.
-pub fn trace(width: i32, height: i32, mut wet: impl FnMut(i32, i32) -> bool) -> Vec<Shape> {
-    // runs of wet cells in each row, joined into groups across rows
-    let mut rows: Vec<Vec<Run>> = Vec::with_capacity(height as usize);
-    let mut parent: Vec<u32> = Vec::new();
-    for y in 0..height {
-        let mut runs = Vec::new();
-        let mut x = 0;
+/// One side between a wet and a dry cell, with the wet cell on its left.
+struct Side {
+    from: Corner,
+    to: Corner,
+    group: u32,
+}
+
+/// Takes a grid row by row and keeps only its runs of wet cells, so a whole watershed fits in memory.
+#[derive(Default)]
+pub struct Outline {
+    width: i32,
+    rows: Vec<Vec<Run>>,
+    parent: Vec<u32>,
+}
+
+impl Outline {
+    pub fn new(width: i32) -> Self {
+        Outline { width, ..Default::default() }
+    }
+
+    /// The next row, from the top down. Returns how many of its cells are wet.
+    pub fn row(&mut self, wet: impl Fn(usize) -> bool) -> u32 {
+        let width = self.width as usize;
+        let (mut runs, mut x, mut count) = (Vec::new(), 0, 0);
         while x < width {
-            if !wet(x, y) { x += 1; continue }
+            if !wet(x) { x += 1; continue }
             let from = x;
-            while { x += 1; x < width && wet(x, y) } {}
-            let group = parent.len() as u32;
-            parent.push(group);
-            runs.push(Run { from, to: x, group });
-            x += 1;
+            while x < width && wet(x) { x += 1 }
+            let group = self.parent.len() as u32;
+            self.parent.push(group);
+            runs.push(Run { from: from as i32, to: x as i32, group });
+            count += (x - from) as u32;
         }
-        if let Some(above) = rows.last() {
+        if let Some(above) = self.rows.last() {
             let (mut i, mut j) = (0, 0);
             while i < above.len() && j < runs.len() {
                 if above[i].from < runs[j].to && runs[j].from < above[i].to {
-                    let (a, b) = (root(&mut parent, above[i].group), root(&mut parent, runs[j].group));
-                    if a != b { parent[a.max(b) as usize] = a.min(b); }
+                    let (a, b) = (root(&mut self.parent, above[i].group), root(&mut self.parent, runs[j].group));
+                    if a != b { self.parent[a.max(b) as usize] = a.min(b); }
                 }
                 if above[i].to <= runs[j].to { i += 1 } else { j += 1 }
             }
         }
-        rows.push(runs);
-    }
-    let mut number: HashMap<u32, usize> = HashMap::new();
-    let mut shapes: Vec<Shape> = Vec::new();
-    for run in rows.iter_mut().flatten() {
-        let k = root(&mut parent, run.group);
-        let id = *number.entry(k).or_insert_with(|| { shapes.push(Shape::default()); shapes.len() - 1 });
-        run.group = id as u32;
-        shapes[id].cells += (run.to - run.from) as u64;
+        runs.shrink_to_fit();
+        self.rows.push(runs);
+        count
     }
 
-    // Sides between wet and dry, each with the wet cell on its left, keyed by where they start.
-    // At most two start at one corner: where two wet cells touch only there.
-    let mut next: HashMap<Corner, [Option<(Corner, u32)>; 2]> = HashMap::new();
-    let mut side = |a: Corner, b: Corner, group: u32| {
-        let e = next.entry(a).or_default();
-        if e[0].is_none() { e[0] = Some((b, group)) } else { e[1] = Some((b, group)) }
-    };
-    let none: Vec<Run> = Vec::new();
-    for y in 0..height {
-        let here = &rows[y as usize];
-        for run in here {
-            side((run.from, y), (run.from, y + 1), run.group);
-            side((run.to, y + 1), (run.to, y), run.group);
-        }
-        // tops run to the left, bottoms to the right, only where the neighbor row is dry
-        for (other, top) in [(if y > 0 { &rows[y as usize - 1] } else { &none }, true), (rows.get(y as usize + 1).unwrap_or(&none), false)] {
-            let mut k = 0;
-            for run in here {
-                let mut x = run.from;
-                while k > 0 && other[k - 1].to > run.from { k -= 1 }
-                while x < run.to {
-                    while k < other.len() && other[k].to <= x { k += 1 }
-                    let stop = if k < other.len() { other[k].from.clamp(x, run.to) } else { run.to };
-                    if stop > x {
-                        if top { side((stop, y), (x, y), run.group) } else { side((x, y + 1), (stop, y + 1), run.group) }
-                    }
-                    x = if k < other.len() { other[k].to.max(stop) } else { run.to };
-                }
-            }
-        }
-    }
+    /// How many runs there are: a measure of the work and memory that `finish` needs.
+    pub fn runs(&self) -> usize { self.parent.len() }
 
-    let mut starts: Vec<Corner> = next.keys().copied().collect();
-    starts.sort_unstable_by_key(|c| (c.1, c.0));
-    for start in starts {
-        while let Some((_, group)) = next.get(&start).and_then(|e| e[0].or(e[1])) {
+    pub fn finish(mut self) -> Vec<Shape> {
+        let mut number: HashMap<u32, usize> = HashMap::new();
+        let mut shapes: Vec<Shape> = Vec::new();
+        for run in self.rows.iter_mut().flatten() {
+            let k = root(&mut self.parent, run.group);
+            let id = *number.entry(k).or_insert_with(|| { shapes.push(Shape::default()); shapes.len() - 1 });
+            run.group = id as u32;
+            shapes[id].cells += (run.to - run.from) as u64;
+        }
+        drop((number, std::mem::take(&mut self.parent)));
+        let mut sides = self.sides();
+        self.rows = Vec::new();
+        sides.sort_unstable_by_key(|s| (s.from.1, s.from.0));
+        let mut used = vec![false; sides.len()];
+        // At most two sides start at one corner: where two wet cells touch only there.
+        let next = |used: &[bool], at: Corner, group: u32| {
+            let i = sides.partition_point(|s| (s.from.1, s.from.0) < (at.1, at.0));
+            (i..(i + 2).min(sides.len())).find(|&k| sides[k].from == at && sides[k].group == group && !used[k])
+        };
+        for first in 0..sides.len() {
+            if used[first] { continue }
             // walk until back at the start; cut off a loop whenever a corner comes up again
+            let (start, group) = (sides[first].from, sides[first].group);
             let mut path: Vec<Corner> = vec![start];
             let mut at: HashMap<Corner, usize> = HashMap::from([(start, 0)]);
-            let mut here = start;
+            let mut k = first;
             loop {
-                let slot = next.get_mut(&here).unwrap();
-                let i = (0..2).find(|&i| slot[i].is_some_and(|s| s.1 == group)).unwrap_or(if slot[0].is_some() { 0 } else { 1 });
-                let Some((to, _)) = slot[i].take() else { break };
-                if let Some(&k) = at.get(&to) {
-                    let mut ring = path.split_off(k);
+                used[k] = true;
+                let to = sides[k].to;
+                if let Some(&i) = at.get(&to) {
+                    let mut ring = path.split_off(i);
                     for c in &ring { at.remove(c); }
                     ring.push(to);
                     keep(&mut shapes[group as usize], ring);
@@ -126,15 +124,53 @@ pub fn trace(width: i32, height: i32, mut wet: impl FnMut(i32, i32) -> bool) -> 
                 }
                 at.insert(to, path.len());
                 path.push(to);
-                here = to;
+                match next(&used, to, group) { Some(i) => k = i, None => break }
             }
         }
+        for s in &mut shapes {
+            // the outer ring runs counter-clockwise and is the only one that does
+            if let Some(k) = s.rings.iter().position(|r| turn(r) > 0) { s.rings.swap(0, k) }
+        }
+        shapes
     }
-    for s in &mut shapes {
-        // the outer ring runs counter-clockwise and is the only one that does
-        if let Some(k) = s.rings.iter().position(|r| turn(r) > 0) { s.rings.swap(0, k) }
+
+    fn sides(&self) -> Vec<Side> {
+        let mut out = Vec::with_capacity(self.rows.iter().map(|r| r.len() * 4).sum());
+        let none: Vec<Run> = Vec::new();
+        for (y, here) in self.rows.iter().enumerate() {
+            let above = if y > 0 { &self.rows[y - 1] } else { &none };
+            let below = self.rows.get(y + 1).unwrap_or(&none);
+            let y = y as i32;
+            for run in here {
+                out.push(Side { from: (run.from, y), to: (run.from, y + 1), group: run.group });
+                out.push(Side { from: (run.to, y + 1), to: (run.to, y), group: run.group });
+            }
+            // tops run to the left, bottoms to the right, only where the neighbor row is dry
+            for (other, top) in [(above, true), (below, false)] {
+                let mut k = 0;
+                for run in here {
+                    let mut x = run.from;
+                    while k > 0 && other[k - 1].to > run.from { k -= 1 }
+                    while x < run.to {
+                        while k < other.len() && other[k].to <= x { k += 1 }
+                        let stop = if k < other.len() { other[k].from.clamp(x, run.to) } else { run.to };
+                        if stop > x {
+                            out.push(if top { Side { from: (stop, y), to: (x, y), group: run.group } } else { Side { from: (x, y + 1), to: (stop, y + 1), group: run.group } });
+                        }
+                        x = if k < other.len() { other[k].to.max(stop) } else { run.to };
+                    }
+                }
+            }
+        }
+        out
     }
-    shapes
+}
+
+/// Polygons of a grid that is asked cell by cell: `wet(column, row)`.
+pub fn trace(width: i32, height: i32, wet: impl Fn(i32, i32) -> bool) -> Vec<Shape> {
+    let mut o = Outline::new(width);
+    for y in 0..height { o.row(|x| wet(x as i32, y)); }
+    o.finish()
 }
 
 /// Store a closed ring without the corners on its straight sides.

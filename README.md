@@ -65,6 +65,30 @@ python tests/export_check.py DIR                  # the files, read by ezdxf and
 python tests/ras_check.py DIR/ras3/expected.json test.g01   # after an import into HEC-RAS
 ```
 
+## Flood areas for GIS
+
+*Export*, then *Flood areas for GIS*: the part of the map on screen, an area drawn by hand, or a whole watershed,
+for any of the return periods, as GeoPackage, Shapefile, GeoJSON or KML in one ZIP. A table of the streams
+(flow, height of the water above the model's bed, flooded area, gauge check) and a read-me with sources, date,
+coordinates and limits are always in it. Everything is made in the browser; nothing is uploaded.
+
+| Part | Where | What |
+|---|---|---|
+| Outlines and file formats | `core/src/trace.rs`, `job.rs`, `files.rs` | follows the cells exactly, not smoothed |
+| Work away from the page | `download-worker.js` | reads the map tiles or the watershed's GeoTIFF, cuts the area out |
+| Panel | `download.js` | choices, drawing, stream table, read-me |
+| ZIP | `zip.js` | shared with the cross sections |
+
+One feature for each flood, with all its separate pieces. Coordinates: longitude and latitude, or state plane in
+feet. The outlines carry no elevation; for a level in NAVD88 make a cross section. An area can have at most 400
+map tiles, about 30 by 30 miles.
+
+```
+python tests/download_ui.py --out DIR             # browser
+python tests/download_check.py DIR/*.zip          # GDAL reads the files and counts the published GeoTIFF again
+node tests/zones_check.js | python tests/zones_check.py   # all 106 state plane zones against PROJ
+```
+
 ### Water heights (`data/stages/`)
 
 How high the water stands above the model's river bed, for 2,122,896 of the 2,153,409 reaches and each flood. Source: the stage

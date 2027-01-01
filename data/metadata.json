@@ -7,7 +7,7 @@
   "code": "MIT",
   "data": "CC BY 4.0"
  },
- "citation": "Harrison Stewart (2026). National Flood Map: return-period flood extents for US watersheds (version 1.0.0) [Data set]. https://theonlyrealagentp.github.io/national-flood-map/",
+ "citation": "Harrison Stewart (2026). National Flood Map: return-period flood extents for US watersheds (version 1.0.0) [Data set]. https://nationalfloodmap.com/",
  "disclaimer": "Research product. Not a FEMA Flood Insurance Rate Map; not for insurance, permitting, property or emergency decisions. Extents only (no depth). Levees, culverts, dams and local studies are not represented.",
  "coverage": {
   "conus_huc8_mapped": 2109,

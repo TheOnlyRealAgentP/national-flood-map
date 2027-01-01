@@ -8,6 +8,7 @@
 
 mod browser;
 pub mod files;
+pub mod job;
 pub mod project;
 pub mod trace;
 

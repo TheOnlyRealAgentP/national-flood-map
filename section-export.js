@@ -41,7 +41,7 @@ async function getFile(kind, s) {
   if (!all.length) throw new Error('no ground data from USGS');
   if (lost) toast(`${lost} section${lost > 1 ? 's are' : ' is'} left out: USGS did not answer.`, 7000);
   if (kind === 'dxf') return downloadBlob('sections-plan.dxf', await planDxf(all), 'image/vnd.dxf');
-  return saveBlob('sections-hec-ras.zip', zip(await rasFiles(all)));
+  return saveBlob('sections-hec-ras.zip', await zip(await rasFiles(all)));
 }
 function saveBlob(name, blob) {
   const url = URL.createObjectURL(blob), a = Object.assign(document.createElement('a'), { href: url, download: name });
@@ -74,7 +74,7 @@ function sectionSvgFile(s) {
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${total}" width="${W}" height="${total}" font-family="Inter, Arial, sans-serif" font-size="11" fill="#1a1a19">
 <title>${esc(s.name)}</title><desc>${esc(p.says)}</desc><rect width="${W}" height="${total}" fill="#ffffff"/>
 <text x="54" y="30" font-size="18" font-weight="700">${esc(s.name)}</text>
-<text x="54" y="50" fill="#52514e">Cross section, ${num(s.st.at(-1), 0)} ${section.unit} long. ${facingText(s)} Elevation in ${section.unit === 'ft' ? 'feet' : 'meters'}, NAVD88. Heights stretched ${fmt(p.exaggeration, 1)}×.</text>
+<text x="54" y="50" fill="#52514e">Cross section, ${num(s.st.at(-1), 0)} ${section.unit} long. ${facingText(s)} Elevation in ${section.unit === 'ft' ? 'feet' : 'meters'}, NAVD88.</text>
 ${keys.join('\n')}
 <g transform="translate(0 ${top})">${p.svg}</g>
 <g font-size="9.5" fill="#52514e">${lines.map((t, i) => `<text x="54" y="${top + H + 16 + i * 13}">${esc(t)}</text>`).join('')}
@@ -194,18 +194,4 @@ function turnedCopy(s) {
   return { ...s, a: s.b, b: s.a, flow: -s.flow, at: s.at == null ? null : 1 - s.at, st: s.st.map((v) => total - v).reverse(), z: [...s.z].reverse(), pts: [...s.pts].reverse(), mask: [...s.mask].reverse() };
 }
 
-/* ---------------------------------------------------------------- ZIP, stored without packing */
-function crc32(b) { let c = ~0; for (const v of b) { c ^= v; for (let k = 0; k < 8; k++) c = c >>> 1 ^ (c & 1 ? 0xedb88320 : 0); } return ~c >>> 0; }
-function zip(files) {
-  const enc = new TextEncoder(), parts = [], dir = [], now = new Date(); let at = 0;
-  const time = now.getHours() << 11 | now.getMinutes() << 5 | now.getSeconds() >> 1, date = (now.getFullYear() - 1980) << 9 | (now.getMonth() + 1) << 5 | now.getDate();
-  const rec = (sizes) => { const b = new Uint8Array(sizes.reduce((s, [n]) => s + n, 0)), d = new DataView(b.buffer); let o = 0; for (const [n, v] of sizes) { if (n === 2) d.setUint16(o, v, true); else d.setUint32(o, v, true); o += n; } return b; };
-  for (const [name, content] of files) {
-    const n = enc.encode(name), data = typeof content === 'string' ? enc.encode(content) : content, same = [[2, 0x800], [2, 0], [2, time], [2, date], [4, crc32(data)], [4, data.length], [4, data.length], [2, n.length], [2, 0]];
-    parts.push(rec([[4, 0x04034b50], [2, 20], ...same]), n, data);
-    dir.push(rec([[4, 0x02014b50], [2, 20], [2, 20], ...same, [2, 0], [2, 0], [2, 0], [4, 0], [4, at]]), n);
-    at += 30 + n.length + data.length;
-  }
-  const size = dir.reduce((s, b) => s + b.length, 0);
-  return new Blob([...parts, ...dir, rec([[4, 0x06054b50], [2, 0], [2, 0], [2, files.length], [2, files.length], [4, size], [4, at], [2, 0]])], { type: 'application/zip' });
-}
+

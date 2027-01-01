@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "authors": "Harrison Stewart",
   "year": 2026,
-  "site_url": "https://theonlyrealagentp.github.io/national-flood-map/",
+  "site_url": "https://nationalfloodmap.com/",
   "data_url": "https://huggingface.co/datasets/TheOnlyRealAgentP/national-flood-map-data",
   "code_license": "MIT",
   "data_license": "CC BY 4.0"
