@@ -111,6 +111,14 @@
       <label class="row check"><input type="checkbox" id="lyr-flow" checked> Flow check <span class="sub">against USGS gauges</span></label>
       <div class="flow-legend" id="flow-legend"><p><i class="low"></i>100-year flow under half of the gauge’s</p><p><i class="high"></i>more than twice the gauge’s</p>
         <p class="sub">Shown from zoom 7. No mark means it fits, or there is no gauge to check against: click the stream. <a href="validation.html">How good is this map?</a></p></div>
+      <label class="row check"><input type="checkbox" id="lyr-fema"> FEMA flood zones <span class="sub"><a href="https://www.fema.gov/flood-maps/national-flood-hazard-layer" target="_blank" rel="noopener">FEMA NFHL</a></span></label>
+      <div class="fema-legend" id="fema-legend" hidden>
+        <p><svg viewBox="0 0 28 14" aria-hidden="true"><defs><pattern id="h1" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 0L6 6"/></pattern></defs><rect x="1" y="1" width="26" height="12" fill="url(#h1)"/></svg>1% a year (100-year)</p>
+        <p><svg viewBox="0 0 28 14" aria-hidden="true"><defs><pattern id="h2" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 0L6 6M6 0L0 6"/></pattern></defs><rect x="1" y="1" width="26" height="12" fill="url(#h2)"/></svg>floodway, kept free for the flood</p>
+        <p><svg viewBox="0 0 28 14" aria-hidden="true"><defs><pattern id="h3" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 0L6 6"/></pattern></defs><rect x="1" y="1" width="26" height="12" stroke-dasharray="3 2"/></svg>0.2% a year (500-year)</p>
+        <p class="sub" id="fema-state" aria-live="polite"></p>
+        <p class="sub">Click the map for the zone. For insurance and permits only FEMA’s map counts: <a href="https://msc.fema.gov" target="_blank" rel="noopener">msc.fema.gov</a></p>
+      </div>
       <label class="row check"><input type="checkbox" id="lyr-huc8" checked> Watershed boundaries <span class="sub">HUC8</span></label>
       <label class="row check"><input type="checkbox" id="lyr-coverage"> Mapping coverage</label>
       <ul class="legend compact" id="coverage-legend" hidden></ul>
@@ -192,7 +200,7 @@
       <strong>Not a regulatory map.</strong> These are modeled flood extents from a national research
       workflow. They are not FEMA Flood Insurance Rate Maps, do not show flood depth, and should not be used
       for insurance, permitting, property decisions or emergency response. Local studies, levees, culverts,
-      dams and recent channel changes are not represented. <a href="validation.html">How good is this map?</a>
+      dams and recent channel changes are not represented. FEMA’s official zones are under Layers. <a href="validation.html">How good is this map?</a>
     </div>
 
     <h3>What the map shows</h3>
@@ -291,6 +299,7 @@
 <script src="flows.js"></script>
 <script src="section-data.js"></script>
 <script src="section.js"></script>
+<script src="fema.js"></script>
 <script src="zip.js"></script>
 <script src="section-export.js"></script>
 <script src="download.js"></script>

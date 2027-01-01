@@ -392,6 +392,14 @@ dialog.intro p { color: var(--text-2); margin: 0 0 12px; }
 .flow-legend { font-size: 12px; margin: 0 0 6px 24px; --low: #b45309; --high: #00897b; }
 .flow-legend p { margin: 2px 0; display: flex; align-items: center; gap: 8px; }
 .flow-legend p.sub { display: block; }
+.fema-legend { font-size: 12px; margin: 0 0 6px 24px; color: var(--text); --fema: #6b2fb3; }
+.fema-legend p { margin: 3px 0; display: flex; align-items: center; gap: 8px; }
+.fema-legend p.sub { display: block; }
+.fema-legend svg { width: 28px; height: 14px; flex: none; fill: none; stroke: var(--fema); stroke-width: 1.3; }
+:root[data-theme="dark"] .fema-legend, :root[data-theme="dark"] .by-fema { --fema: #b9a5ff; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .fema-legend, :root:not([data-theme="light"]) .by-fema { --fema: #b9a5ff; } }
+.by-fema { margin: 0 0 6px; padding-right: 14px; --fema: #6b2fb3; }
+.by-fema b { color: var(--fema); }
 .flow-legend i { width: 28px; height: 12px; flex: none; background: repeating-linear-gradient(90deg, var(--low) 0 2px, transparent 2px 9px); }
 .flow-legend i.high { background: repeating-linear-gradient(90deg, var(--high) 0 2px, transparent 2px 4.5px); }
 :root[data-theme="dark"] .flow-legend { --low: #cf8a24; --high: #17a894; }

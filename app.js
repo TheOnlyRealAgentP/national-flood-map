@@ -74,6 +74,7 @@ const state = {
   selectedReach: null,
   highlightName: null,
   unit: 'ft',                 // ft: US units | m: metric
+  fema: false,                // FEMA's flood zones over ours
   flowCheck: true,            // mark streams whose flow does not fit a gauge
   redraw: null,               // draws the open details panel again
 };
@@ -275,6 +276,7 @@ function buildStyle() {
         attribution: 'Watersheds: USGS WBD' },
       streams: { type: 'vector', url: 'pmtiles://' + CONFIG.dataBase + 'streams.pmtiles', promoteId: 'id',
         attribution: 'Streams: NOAA NWM, NHDPlus V2' },
+      ...window.nfmFema?.sources(),
       ...window.nfmStyle?.sources(),
     },
     layers: [
@@ -316,6 +318,7 @@ function buildStyle() {
           'fill-opacity': ['interpolate', ['linear'], ['zoom'], 3, 0.85, 5.5, 0.8, 7, 0] } },
       { id: 'flood', type: 'raster', source: 'flood',
         paint: { 'raster-opacity': floodOpacity(), 'raster-resampling': 'nearest', 'raster-fade-duration': 0 } },
+      ...(window.nfmFema?.layers() ?? []),
       ...(window.nfmFlowLayers?.() ?? []),
       { id: 'streams-case', type: 'line', source: 'streams', 'source-layer': 'streams', layout: { visibility: vis(state.streams), 'line-cap': 'round', 'line-join': 'round' },
         paint: { 'line-color': p.streamCase, 'line-width': sw(1.5) } },
@@ -396,6 +399,7 @@ function initMap() {
 
   window.nfmReady?.();
   window.nfmFlowsReady?.();
+  window.nfmFemaReady?.();
 
   // thin loading bar while tiles are in flight (shown only if loading lasts > 250 ms)
   let loadT = null;
@@ -446,10 +450,12 @@ function initMap() {
     if (reach) { selectReach(reach); return; }
     const huc = map.queryRenderedFeatures(e.point, { layers: ['huc8-hit'] })[0];
     if (huc) selectHuc(huc.properties.h, { fly: false });
-    const at = await floodAt(e.lngLat);
-    if (at && at.periods.length) {
-      clickPopup.setLngLat(e.lngLat).setHTML(`<strong>Floods at the ${at.periods.map((p) => p + '-').join(', ').replace(/-$/, '')}-year flood${at.periods.length > 1 ? 's' : ''}</strong>`
+    const at = await floodAt(e.lngLat), official = state.fema && map.getZoom() >= 13;
+    if (at && (at.periods.length || official)) {
+      const ours = at.periods.length ? `Floods at the ${at.periods.map((p) => p + '-').join(', ').replace(/-$/, '')}-year flood${at.periods.length > 1 ? 's' : ''}` : 'Not flooded on this map';
+      clickPopup.setLngLat(e.lngLat).setHTML(`${official ? '<p class="by-fema"><b>FEMA:</b> <span>asking…</span></p>' : ''}<strong>${ours}</strong>`
         + (at.z < 14 ? `<br><span class="sub">Zoomed out: somewhere in this ${isUS() ? `${fmt(at.cell / 0.3048)} ft` : `${fmt(at.cell)} m`} cell. Zoom in for the exact spot.</span>` : '')).addTo(map);
+      if (official) { const el = clickPopup.getElement().querySelector('.by-fema span'); window.nfmFemaZone([e.lngLat.lng, e.lngLat.lat]).then((t) => { el.textContent = t; }, () => { el.textContent = 'its service does not answer right now.'; }); }
     } else clickPopup.remove();
   });
   map.on('error', (e) => {
@@ -625,6 +631,7 @@ function bindControls() {
   });
   const layerToggle = (id, key) => $(id).addEventListener('change', (e) => {
     state[key] = e.target.checked; saveState(); restyle();
+    if (key === 'fema') window.nfmFemaChanged?.();
     if (key === 'flowCheck') { $('#flow-legend').hidden = !state.flowCheck; markFlows(); }
     if (key === 'coverage') { $('#coverage-legend').hidden = !state.coverage; renderShareLegend(); renderMiniLegend(); }
   });
@@ -632,6 +639,7 @@ function bindControls() {
   layerToggle('#lyr-huc8', 'huc8');
   layerToggle('#lyr-coverage', 'coverage');
   layerToggle('#lyr-flow', 'flowCheck');
+  layerToggle('#lyr-fema', 'fema');
   $('#btn-units').addEventListener('click', () => setUnits(isUS() ? 'm' : 'ft'));
   $('#lyr-terrain').addEventListener('change', (e) => {
     state.terrain = e.target.checked; saveState(); applyTerrain(true);
@@ -691,7 +699,7 @@ function applyTheme() {
 function saveState() {
   store.set('state', { mode: state.mode, enabled: [...state.enabled], single: state.single, opacity: state.opacity,
     base: state.base, proj: state.proj, theme: state.theme, streams: state.streams, huc8: state.huc8, coverage: state.coverage,
-    terrain: state.terrain, leftCollapsed: state.leftCollapsed, flowCheck: state.flowCheck });
+    terrain: state.terrain, leftCollapsed: state.leftCollapsed, flowCheck: state.flowCheck, fema: state.fema });
 }
 function loadState() {
   const s = store.get('state', null);
@@ -703,6 +711,7 @@ function syncControls() {
   $('#opacity').value = state.opacity;
   $('#lyr-streams').checked = state.streams; $('#lyr-huc8').checked = state.huc8; $('#lyr-coverage').checked = state.coverage;
   $('#lyr-terrain').checked = state.terrain;
+  $('#lyr-fema').checked = state.fema; $('#fema-legend').hidden = !state.fema;
   $('#lyr-flow').checked = state.flowCheck; $('#flow-legend').hidden = !state.flowCheck;
   setUnits(store.get('unit', 'ft') === 'm' ? 'm' : 'ft');
   $('#coverage-legend').hidden = !state.coverage;
@@ -1276,7 +1285,7 @@ async function exportPng() {
   const ink = dark ? '#f0efec' : '#0b0b0b', ink2 = dark ? '#c3c2b7' : '#52514e', card = dark ? 'rgba(26,26,25,0.92)' : 'rgba(252,252,251,0.94)';
   const s = (v) => v * dpr;
   const periods = state.mode === 'single' ? [state.single] : PERIODS.filter((p) => state.enabled.has(p));
-  const W = s(230), lh = s(20), H = s(64) + lh * periods.length + s(44);
+  const W = s(262), lh = s(20), official = state.fema && map.getZoom() >= 13, H = s(64) + lh * (periods.length + (official ? 2 : 0)) + s(official ? 57 : 44);
   const x = s(16), y = out.height - H - s(16);
   ctx.fillStyle = card; roundRect(ctx, x, y, W, H, s(10)); ctx.fill();
   ctx.fillStyle = ink; ctx.font = `700 ${s(14)}px Inter, system-ui, sans-serif`; ctx.fillText('National Flood Map', x + s(12), y + s(22));
@@ -1289,11 +1298,18 @@ async function exportPng() {
     ctx.fillStyle = ink; ctx.font = `500 ${s(12)}px Inter, system-ui, sans-serif`; ctx.fillText(`${p}-year`, x + s(42), yy + s(11));
     ctx.fillStyle = ink2; ctx.fillText(`${CHANCE[p]} annual chance`, x + s(110), yy + s(11));
   });
+  if (official) [['FEMA 1% zone', true], ['FEMA 0.2% zone', false]].forEach(([t, hatched], i) => {
+    const yy = y + s(54) + lh * (periods.length + i), x0 = x + s(12), w = s(22), h = s(13);
+    ctx.save(); ctx.strokeStyle = femaColor(); ctx.lineWidth = s(1.3); if (!hatched) ctx.setLineDash([s(3), s(2)]); ctx.strokeRect(x0, yy, w, h);
+    if (hatched) { ctx.beginPath(); ctx.rect(x0, yy, w, h); ctx.clip(); ctx.beginPath(); for (let d = -h; d < w; d += s(5)) { ctx.moveTo(x0 + d, yy); ctx.lineTo(x0 + d + h, yy + h); } ctx.stroke(); }
+    ctx.restore(); ctx.fillStyle = ink; ctx.font = `500 ${s(12)}px Inter, system-ui, sans-serif`; ctx.fillText(t, x + s(42), yy + s(11));
+  });
   ctx.fillStyle = ink2; ctx.font = `400 ${s(9.5)}px Inter, system-ui, sans-serif`;
-  const fy = y + s(60) + lh * periods.length;
+  const fy = y + s(60) + lh * (periods.length + (official ? 2 : 0));
   ctx.fillText('Research product, not a regulatory flood map.', x + s(12), fy);
   ctx.fillText(`${location.host}${location.pathname} · ${new Date().toISOString().slice(0, 10)}`, x + s(12), fy + s(13));
   ctx.fillText('Basemap © OpenStreetMap, OpenFreeMap; USGS', x + s(12), fy + s(26));
+  if (official) ctx.fillText('Flood zones: FEMA National Flood Hazard Layer', x + s(12), fy + s(39));
   out.toBlob((b) => {
     const url = URL.createObjectURL(b);
     const a = Object.assign(document.createElement('a'), { href: url, download: `flood-map-${new Date().toISOString().slice(0, 10)}.png` });

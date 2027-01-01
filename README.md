@@ -27,6 +27,9 @@ statistics.
 - Stream reaches are a vector PMTiles file with discharge and flooded area for each period.
 - The large files are served from a Hugging Face dataset, which supports the HTTP range
   requests PMTiles needs.
+- FEMA's flood zones (`fema.js`, off at first) are drawn by FEMA's own map service in this map's colors, from
+  zoom 13 on, the scale at which FEMA shows them. A click names the zone. Where FEMA has no digital map, the
+  panel says so. Test: `python tests/fema_check.py --out DIR`.
 
 ## Cross sections
 
